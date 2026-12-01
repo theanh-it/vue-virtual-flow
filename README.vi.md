@@ -818,16 +818,42 @@ Chiều rộng slide được tính theo công thức:
 mọi slide thuộc vùng nhìn đó. Khi hiển thị ba slide và buffer bằng một, thông
 thường tối đa năm slide được mount ở giữa collection.
 
+Đặt `rows` để hiển thị nhiều hàng. Item được xếp từ trên xuống trong từng cột:
+với `:rows="2"`, cột đầu chứa item 0 và 1, cột tiếp theo chứa item 2 và 3.
+`slidesPerView`, `slidesToScroll` và `buffer` tính theo số cột.
+`activeIndex` và `scrollToIndex()` vẫn dùng index của item và căn về item đầu
+tiên trong cột đích. Chỉ item này nhận `active=true`.
+
+```vue
+<VirtualCarousel
+  :items="products"
+  :rows="2"
+  :slides-per-view="3"
+  :gap="16"
+  :height="416"
+  item-key="id"
+>
+  <template #default="{ item }"><ProductCard :product="item" /></template>
+</VirtualCarousel>
+```
+
+Ví dụ này hiển thị tối đa sáu item theo hai hàng và ba cột. `gap` áp dụng cho cả
+hai chiều. Khi chỉ định `height`, chiều cao được chia đều cho các hàng sau khi
+trừ khoảng cách; `height="auto"` cộng chiều cao item cao nhất đang mount trong
+từng hàng và các khoảng cách. Khi bật `autoWidth`, chiều rộng mỗi cột bằng item
+rộng nhất trong cột, còn từng item giữ chiều rộng riêng. Cột cuối có thể thiếu item.
+
 #### Props
 
 | Prop | Kiểu | Mặc định | Mô tả |
 | --- | --- | --- | --- |
 | `items` | `readonly T[]` | bắt buộc | Dữ liệu slide truyền vào default slot. |
 | `activeIndex` | `number` | `0` | Slide đầu tiên đang hiển thị; hỗ trợ `v-model:active-index`. |
-| `slidesPerView` | `number` | `1` | Số slide hiển thị cùng lúc. |
-| `slidesToScroll` | `number` | `1` | Số slide di chuyển bởi `next()` và `previous()`. |
-| `gap` | `number` | `0` | Khoảng cách giữa các slide, tính bằng pixel. |
-| `buffer` | `number` | `1` | Số slide mount thêm trước và sau nhóm đang hiển thị. |
+| `slidesPerView` | `number` | `1` | Số cột hiển thị cùng lúc. |
+| `slidesToScroll` | `number` | `1` | Số cột di chuyển bởi `next()` và `previous()`. |
+| `rows` | `number` | `1` | Số item trong mỗi cột, xếp từ trên xuống; có thể cấu hình qua `responsive`. |
+| `gap` | `number` | `0` | Khoảng cách ngang và dọc giữa các slide, tính bằng pixel. |
+| `buffer` | `number` | `1` | Số cột mount thêm trước và sau nhóm đang hiển thị. |
 | `height` | `number \| string` | `"auto"` | Chiều cao carousel. |
 | `itemKey` | `keyof T \| (item, index) => PropertyKey` | `id`, `key` hoặc index | Định danh ổn định cho mỗi slide. |
 | `ariaLabel` | `string` | `"Carousel"` | Nhãn hỗ trợ khả năng tiếp cận. |
@@ -851,7 +877,7 @@ thường tối đa năm slide được mount ở giữa collection.
 | `keepAlive` | `boolean` | `false` | Giữ instance và state cục bộ của slide đã xem trong cache giới hạn. |
 | `maxCachedItems` | `number` | `20` | Số slide cache/pin ngoài vùng render tối đa; không tính slide đang hiển thị/buffer và một slide có focus. |
 | `pinnedIndexes` | `readonly number[]` | `[]` | Giữ các index này mounted ngay cả khi `keepAlive=false`; dùng ngân sách cache ngoài vùng render. |
-| `responsive` | `ResponsiveBreakpoint[]` | `undefined` | Ghi đè số slide hiển thị, bước cuộn và khoảng cách theo breakpoint chiều rộng container. |
+| `responsive` | `ResponsiveBreakpoint[]` | `undefined` | Ghi đè số cột, số hàng, bước cuộn và khoảng cách theo breakpoint chiều rộng container. |
 
 Thao tác cảm ứng có khóa hướng: vuốt dọc tiếp tục cuộn trang, còn vuốt ngang
 di chuyển carousel và tự căn vào slide gần nhất. Trong lúc kéo, track di chuyển
@@ -897,9 +923,10 @@ Trường bị bỏ qua dùng prop gốc, không kế thừa từ breakpoint kh�
 | Trường | Kiểu | Mặc định | Mô tả |
 | --- | --- | --- | --- |
 | `breakpoint` | `number` | bắt buộc | Chiều rộng tối thiểu của container, tính bằng pixel. |
-| `slidesPerView` | `number` | `slidesPerView` | Số slide hiển thị tại breakpoint này. |
-| `slidesToScroll` | `number` | `slidesToScroll` | Số slide di chuyển bởi `next()` và `previous()`. |
-| `gap` | `number` | `gap` | Khoảng cách giữa các slide, tính bằng pixel. |
+| `slidesPerView` | `number` | `slidesPerView` | Số cột hiển thị tại breakpoint này. |
+| `slidesToScroll` | `number` | `slidesToScroll` | Số cột di chuyển bởi `next()` và `previous()`. |
+| `rows` | `number` | `rows` | Số item trong mỗi cột tại breakpoint này. |
+| `gap` | `number` | `gap` | Khoảng cách ngang và dọc giữa các slide, tính bằng pixel. |
 
 ```vue
 <VirtualCarousel
@@ -907,7 +934,7 @@ Trường bị bỏ qua dùng prop gốc, không kế thừa từ breakpoint kh�
   :slides-per-view="1"
   :responsive="[
     { breakpoint: 640, slidesPerView: 2, gap: 12 },
-    { breakpoint: 1024, slidesPerView: 3, slidesToScroll: 2, gap: 16 },
+    { breakpoint: 1024, slidesPerView: 3, rows: 2, slidesToScroll: 2, gap: 16 },
   ]"
 >
   <template #default="{ item }"><ProductCard :product="item" /></template>

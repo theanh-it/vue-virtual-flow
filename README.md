@@ -820,16 +820,42 @@ Slide width is calculated as:
 every slide in that view. With three visible slides and a buffer of one, up to
 five slides are normally mounted in the middle of the collection.
 
+Set `rows` to display multiple rows. Items fill each column from top to bottom:
+with `:rows="2"`, the first column contains items 0 and 1, the second contains
+items 2 and 3. `slidesPerView`, `slidesToScroll`, and `buffer` count columns.
+`activeIndex` and `scrollToIndex()` still use item indexes and align to the first
+item of the target column. Only that item receives `active=true`.
+
+```vue
+<VirtualCarousel
+  :items="products"
+  :rows="2"
+  :slides-per-view="3"
+  :gap="16"
+  :height="416"
+  item-key="id"
+>
+  <template #default="{ item }"><ProductCard :product="item" /></template>
+</VirtualCarousel>
+```
+
+This displays up to six items in two rows and three columns. `gap` applies to
+both axes. An explicit `height` is shared equally between rows after gaps;
+`height="auto"` sums the tallest mounted item in each row plus the gaps.
+With `autoWidth`, each column uses its widest item's width while individual
+items retain their intrinsic widths. The final column may contain fewer items.
+
 #### Props
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
 | `items` | `readonly T[]` | required | Slide data passed to the default slot. |
 | `activeIndex` | `number` | `0` | First visible slide; supports `v-model:active-index`. |
-| `slidesPerView` | `number` | `1` | Number of slides displayed at once. |
-| `slidesToScroll` | `number` | `1` | Slides moved by `next()` and `previous()`. |
-| `gap` | `number` | `0` | Gap between slides in pixels. |
-| `buffer` | `number` | `1` | Extra mounted slides before and after the visible group. |
+| `slidesPerView` | `number` | `1` | Number of columns displayed at once. |
+| `slidesToScroll` | `number` | `1` | Columns moved by `next()` and `previous()`. |
+| `rows` | `number` | `1` | Items per column, filled from top to bottom; also configurable through `responsive`. |
+| `gap` | `number` | `0` | Horizontal and vertical gap between slides in pixels. |
+| `buffer` | `number` | `1` | Extra mounted columns before and after the visible group. |
 | `height` | `number \| string` | `"auto"` | Carousel height. |
 | `itemKey` | `keyof T \| (item, index) => PropertyKey` | `id`, `key`, or index | Stable identity for each slide. |
 | `ariaLabel` | `string` | `"Carousel"` | Accessible carousel label. |
@@ -853,7 +879,7 @@ five slides are normally mounted in the middle of the collection.
 | `keepAlive` | `boolean` | `false` | Retains recently viewed slide instances and their local state in a bounded cache. |
 | `maxCachedItems` | `number` | `20` | Maximum additional offscreen cached/pinned slides. Visible/buffered slides and one focused slide are not counted. |
 | `pinnedIndexes` | `readonly number[]` | `[]` | Slide indices to retain even with `keepAlive=false`; consumes the offscreen cache budget. |
-| `responsive` | `ResponsiveBreakpoint[]` | `undefined` | Overrides slide count, scroll step, and gap at container-width breakpoints. |
+| `responsive` | `ResponsiveBreakpoint[]` | `undefined` | Overrides columns, rows, scroll step, and gap at container-width breakpoints. |
 
 Touch gestures use directional locking: vertical gestures continue scrolling the
 page, while horizontal gestures move the carousel and snap to the nearest slide.
@@ -905,9 +931,10 @@ the base props, not to another breakpoint.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `breakpoint` | `number` | required | Minimum container width in pixels. |
-| `slidesPerView` | `number` | `slidesPerView` | Slides visible at this breakpoint. |
-| `slidesToScroll` | `number` | `slidesToScroll` | Slides moved by `next()` and `previous()`. |
-| `gap` | `number` | `gap` | Space between slides in pixels. |
+| `slidesPerView` | `number` | `slidesPerView` | Columns visible at this breakpoint. |
+| `slidesToScroll` | `number` | `slidesToScroll` | Columns moved by `next()` and `previous()`. |
+| `rows` | `number` | `rows` | Items per column at this breakpoint. |
+| `gap` | `number` | `gap` | Horizontal and vertical space between slides in pixels. |
 
 ```vue
 <VirtualCarousel
@@ -915,7 +942,7 @@ the base props, not to another breakpoint.
   :slides-per-view="1"
   :responsive="[
     { breakpoint: 640, slidesPerView: 2, gap: 12 },
-    { breakpoint: 1024, slidesPerView: 3, slidesToScroll: 2, gap: 16 },
+    { breakpoint: 1024, slidesPerView: 3, rows: 2, slidesToScroll: 2, gap: 16 },
   ]"
 >
   <template #default="{ item }"><ProductCard :product="item" /></template>

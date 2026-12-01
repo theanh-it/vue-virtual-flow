@@ -9,6 +9,7 @@ const pageSize = 20
 const carousel = ref<VirtualCarouselExpose>()
 const activeIndex = ref(0)
 const slidesPerView = ref(3)
+const rows = ref(1)
 const gap = ref(16)
 const loading = ref(false)
 const autoplay = ref(false)
@@ -22,6 +23,7 @@ const dragThreshold = ref(4)
 const settleDuration = ref(250)
 const nativeSnap = ref(true)
 const autoWidth = ref(false)
+const autoHeight = ref(false)
 const rtl = ref(false)
 const loop = ref(false)
 const keepAlive = ref(false)
@@ -70,8 +72,12 @@ async function loadMore() {
 
       <div class="carousel-settings">
         <label>
-          Items
+          Columns
           <input v-model.number="slidesPerView" type="number" min="1" max="6" />
+        </label>
+        <label>
+          Rows
+          <input v-model.number="rows" type="number" min="1" max="6" />
         </label>
         <label>
           Gap
@@ -118,6 +124,7 @@ async function loadMore() {
         <label>Settle duration (ms)<input v-model.number="settleDuration" type="number" min="0" max="1000" /></label>
         <label><input v-model="nativeSnap" type="checkbox" />Native snap</label>
         <label><input v-model="autoWidth" type="checkbox" />Auto width</label>
+        <label><input v-model="autoHeight" type="checkbox" />Auto height</label>
         <label><input v-model="rtl" type="checkbox" />RTL</label>
         <label><input v-model="loop" type="checkbox" />Continuous loop</label>
         <label><input v-model="keepAlive" type="checkbox" />Keep slide state</label>
@@ -130,10 +137,11 @@ async function loadMore() {
       v-model:active-index="activeIndex"
       :items="slides"
       :slides-per-view="slidesPerView"
+      :rows="rows"
       :slides-to-scroll="1"
       :gap="gap"
       :buffer="2"
-      :height="300"
+      :height="autoHeight ? 'auto' : 300 * rows + gap * (rows - 1)"
       item-key="id"
       aria-label="Product carousel demo"
       :has-more="hasMore && !loop"

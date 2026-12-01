@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-01
+
+### Added
+- **VirtualCarousel**: Add configurable `rows`, including responsive overrides, with items filled from top to bottom in each column
+- **Playground**: Add row count and automatic height controls to the carousel demo
+
+### Improved
+- **VirtualCarousel**: Support column-based navigation and virtualization across multiple rows, including partial final columns, automatic height, intrinsic widths, RTL, looping, autoplay, and retained slide state
+- Document multi-row configuration in English and Vietnamese and add unit, cross-browser, and package type coverage
+
 ## [0.1.1] - 2026-11-10
 
 ### Added

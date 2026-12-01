@@ -29,6 +29,8 @@ const props: VirtualScrollProps<Row> = {
 const exposed: VirtualScrollExpose | undefined = undefined
 const carouselProps: VirtualCarouselProps<Row> = {
   items: props.items,
+  rows: 2,
+  responsive: [{ breakpoint: 1024, rows: 3 }],
   autoWidth: true,
   estimatedItemWidth: 240,
   rtl: true,

@@ -16,6 +16,7 @@ interface Row {
 const plugin: Plugin = VueVirtualScroll
 const carouselProps: VirtualCarouselProps<Row> = {
   items: [{ id: 1 }], loop: true, rtl: true, autoWidth: true,
+  rows: 2, responsive: [{ breakpoint: 1024, rows: 3 }],
   keepAlive: true, maxCachedItems: 4, pinnedIndexes: [0],
   dragThreshold: 8, momentum: false, settleDuration: 0,
   nativeSnap: false,

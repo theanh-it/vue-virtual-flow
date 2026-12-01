@@ -21,6 +21,7 @@ const items: TestItem[] = Array.from({ length: 100 }, (_, index) => ({
 }))
 const TestVirtualCarousel = VirtualCarousel as Component
 let resizeCallback: ResizeObserverCallback | undefined
+let itemResizeCallback: ResizeObserverCallback | undefined
 
 beforeEach(() => {
   class ResizeObserverMock {
@@ -28,6 +29,7 @@ beforeEach(() => {
 
     observe(element: HTMLElement) {
       if (element.classList.contains('vue-virtual-carousel')) resizeCallback = this.callback
+      if (element.classList.contains('vue-virtual-carousel__item')) itemResizeCallback = this.callback
     }
     unobserve() {}
     disconnect() {}
@@ -39,6 +41,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   resizeCallback = undefined
+  itemResizeCallback = undefined
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -62,6 +65,204 @@ async function nextAnimationFrame() {
 }
 
 describe('VirtualCarousel', () => {
+  it('virtualizes complete columns and marks every row in view', async () => {
+    const wrapper = mount(TestVirtualCarousel, {
+      props: { items, rows: 3, activeIndex: 10, slidesPerView: 2, gap: 20, buffer: 1, height: 340 },
+      slots: {
+        default: ({ index, visible, inViewport }: { index: number; visible: boolean; inViewport: boolean }) =>
+          h('span', { 'data-visible': visible, 'data-in-viewport': inViewport }, String(index)),
+      },
+    })
+    await setViewportWidth(wrapper, 620)
+    const slides = wrapper.findAll('.vue-virtual-carousel__item')
+    expect(slides.map((slide) => Number(slide.attributes('data-carousel-index')))).toEqual(
+      Array.from({ length: 12 }, (_, index) => index + 6),
+    )
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('9')
+    expect(wrapper.findAll('[data-visible="true"]').map((slide) => slide.text())).toEqual(['9', '10', '11', '12', '13', '14'])
+    expect(wrapper.findAll('[data-in-viewport="true"]').map((slide) => slide.text())).toEqual(['9', '10', '11', '12', '13', '14'])
+    const firstRow = wrapper.get('[data-carousel-index="9"]').element as HTMLElement
+    const secondRow = wrapper.get('[data-carousel-index="10"]').element as HTMLElement
+    expect(firstRow.style.width).toBe('300px')
+    expect(firstRow.style.left).toBe('960px')
+    expect(secondRow.style.left).toBe(firstRow.style.left)
+    expect(secondRow.style.top).not.toBe(firstRow.style.top)
+    expect(firstRow.style.scrollSnapAlign).toBe('start')
+    expect(secondRow.style.scrollSnapAlign).toBe('none')
+    expect(wrapper.get('.vue-virtual-carousel__track').attributes('style')).toContain('width: 10860px')
+    wrapper.unmount()
+  })
+
+  it('navigates by columns and clamps a partial final column using item indexes', async () => {
+    const wrapper = mount(TestVirtualCarousel, {
+      props: { items: items.slice(0, 11), rows: 3, slidesPerView: 2, slidesToScroll: 2, gap: 20, height: 340 },
+    })
+    await setViewportWidth(wrapper, 620)
+    const viewport = wrapper.get('.vue-virtual-carousel').element
+    const scrollTo = vi.fn()
+    viewport.scrollTo = scrollTo
+    wrapper.vm.next('auto')
+    expect(wrapper.emitted('change')).toEqual([[{ index: 6, item: items[6] }]])
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 640, behavior: 'auto' })
+    await nextTick()
+    wrapper.vm.previous('auto')
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[6], [0]])
+    await nextTick()
+    wrapper.vm.scrollToIndex(4)
+    expect(wrapper.emitted('update:activeIndex')?.at(-1)).toEqual([3])
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 320, behavior: 'auto' })
+    await nextTick()
+    wrapper.vm.scrollToIndex(999)
+    await nextTick()
+    expect(wrapper.emitted('update:activeIndex')?.at(-1)).toEqual([6])
+    expect(wrapper.find('[data-carousel-index="10"]').exists()).toBe(true)
+    expect(wrapper.find('[data-carousel-index="11"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('maps native scrolling to the first item of a column in RTL %s', async (rtl) => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items, rows: 2, slidesPerView: 2, gap: 20, rtl, height: 300 } })
+    await setViewportWidth(wrapper, 620)
+    const viewport = wrapper.get('.vue-virtual-carousel')
+    viewport.element.scrollLeft = rtl ? -960 : 960
+    await viewport.trigger('scroll')
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([{ index: 6, item: items[6] }])
+    wrapper.unmount()
+  })
+
+  it.each(['drag', 'snap'] as const)('moves one complete column for a small mouse gesture in %s mode', async (mouseDragMode) => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items, rows: 3, height: 300, mouseDragMode, settleDuration: 0 } })
+    await setViewportWidth(wrapper, 320)
+    const viewport = wrapper.get('.vue-virtual-carousel')
+    await viewport.trigger('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 200, clientY: 100 })
+    await viewport.trigger('pointermove', { pointerId: 1, pointerType: 'mouse', clientX: 190, clientY: 100 })
+    if (mouseDragMode === 'snap') expect(wrapper.emitted('update:activeIndex')).toEqual([[3]])
+    await viewport.trigger('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 190, clientY: 100 })
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[3]])
+    wrapper.unmount()
+  })
+
+  it('loops through a partial last column without duplicating item instances', async () => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items: items.slice(0, 7), rows: 3, slidesPerView: 2, loop: true, height: 300, buffer: 0 } })
+    await setViewportWidth(wrapper, 620)
+    wrapper.vm.previous('auto')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[6]])
+    expect(wrapper.findAll('.vue-virtual-carousel__item').map((slide) => slide.attributes('data-carousel-index'))).toEqual(['6', '0', '1', '2'])
+    wrapper.vm.next('auto')
+    await nextTick()
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[6], [0]])
+    wrapper.unmount()
+  })
+
+  it('realigns the active item when rows or their responsive override change', async () => {
+    const wrapper = mount(TestVirtualCarousel, {
+      props: { items, activeIndex: 7, rows: 2, height: 300, responsive: [{ breakpoint: 800, rows: 3, slidesPerView: 2 }] },
+    })
+    await setViewportWidth(wrapper, 620)
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('6')
+    await setViewportWidth(wrapper, 900)
+    expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(12)
+    await wrapper.setProps({ responsive: [{ breakpoint: 800, rows: 4 }] })
+    expect(wrapper.emitted('update:activeIndex')?.at(-1)).toEqual([4])
+    await setViewportWidth(wrapper, 620)
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('4')
+    await wrapper.setProps({ rows: 1 })
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('4')
+    wrapper.unmount()
+  })
+
+  it('sums the tallest mounted item in each row for automatic height and updates on resize', async () => {
+    const heights = [40, 60, 80, 30]
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { width: 300, height: heights[Number(this.dataset.carouselIndex)] ?? 0 } as DOMRect
+    })
+    const wrapper = mount(TestVirtualCarousel, { props: { items: items.slice(0, 4), rows: 2, slidesPerView: 2, gap: 20, buffer: 0 } })
+    await setViewportWidth(wrapper, 620)
+    await nextTick()
+    expect(wrapper.get('.vue-virtual-carousel__track').attributes('style')).toContain('height: 160px')
+    expect((wrapper.get('[data-carousel-index="1"]').element as HTMLElement).style.top).toBe('100px')
+    heights[2] = 20
+    itemResizeCallback?.([], {} as ResizeObserver)
+    await nextTick()
+    expect(wrapper.get('.vue-virtual-carousel__track').attributes('style')).toContain('height: 120px')
+    expect((wrapper.get('[data-carousel-index="1"]').element as HTMLElement).style.top).toBe('60px')
+    wrapper.unmount()
+  })
+
+  it('uses the widest item per column in autoWidth mode and refines late measurements', async () => {
+    const widths = [100, 160, 120, 90, 80, 60]
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { width: widths[Number(this.dataset.carouselIndex)] ?? 0, height: 100 } as DOMRect
+    })
+    const wrapper = mount(TestVirtualCarousel, { props: { items: items.slice(0, 6), rows: 2, autoWidth: true, gap: 10, estimatedItemWidth: 100, height: 300 } })
+    await setViewportWidth(wrapper, 200)
+    await nextTick()
+    await nextTick()
+    expect((wrapper.get('[data-carousel-index="2"]').element as HTMLElement).style.left).toBe('170px')
+    const scrollTo = vi.fn()
+    wrapper.get('.vue-virtual-carousel').element.scrollTo = scrollTo
+    wrapper.vm.next('auto')
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[2]])
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 170, behavior: 'auto' })
+    await nextTick()
+    await nextTick()
+    widths[1] = 200
+    itemResizeCallback?.([{ target: wrapper.get('[data-carousel-index="1"]').element } as ResizeObserverEntry], {} as ResizeObserver)
+    await nextTick()
+    expect((wrapper.get('[data-carousel-index="2"]').element as HTMLElement).style.left).toBe('210px')
+    wrapper.unmount()
+  })
+
+  it('counts remaining items across all rows before requesting more data', async () => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items: items.slice(0, 13), rows: 3, slidesPerView: 2, height: 300, hasMore: true, loadMoreThreshold: 1 } })
+    await setViewportWidth(wrapper, 620)
+    expect(wrapper.emitted('loadMore')).toBeUndefined()
+    wrapper.vm.next('auto')
+    await nextTick()
+    expect(wrapper.emitted('loadMore')).toBeUndefined()
+    wrapper.vm.next('auto')
+    await nextTick()
+    expect(wrapper.emitted('loadMore')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('retains pinned items while bounding multi-row rendering during navigation', async () => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items, rows: 3, slidesPerView: 2, buffer: 1, height: 300, pinnedIndexes: [1] } })
+    await setViewportWidth(wrapper, 620)
+    const pinned = wrapper.get('[data-carousel-index="1"]').element
+    for (const index of [20, 40, 60, 80]) {
+      wrapper.vm.scrollToIndex(index)
+      await nextTick()
+      await nextTick()
+      expect(wrapper.get('[data-carousel-index="1"]').element).toBe(pinned)
+      expect(wrapper.findAll('.vue-virtual-carousel__item').length).toBeLessThanOrEqual(13)
+    }
+    wrapper.unmount()
+  })
+
+  it('advances autoplay by a column and accepts a controlled item index', async () => {
+    vi.useFakeTimers()
+    const wrapper = mount(TestVirtualCarousel, { props: { items, rows: 3, autoplay: true, autoplayDelay: 100, height: 300 } })
+    await setViewportWidth(wrapper, 320)
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[3]])
+    await wrapper.setProps({ activeIndex: 10 })
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('9')
+    wrapper.unmount()
+  })
+
+  it.each([0, -2, NaN, Infinity])('falls back to one row for invalid rows %s', async (rows) => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items, rows, buffer: 0, height: 300 } })
+    await setViewportWidth(wrapper, 320)
+    expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(1)
+    wrapper.vm.next('auto')
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[1]])
+    wrapper.unmount()
+  })
+
   it('calculates item width and only mounts the visible range plus buffer', async () => {
     const wrapper = mount(TestVirtualCarousel, {
       props: {

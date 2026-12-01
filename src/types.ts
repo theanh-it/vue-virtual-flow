@@ -131,8 +131,12 @@ export interface ShortMediaFeedChangeEvent<T> {
 export interface VirtualCarouselProps<T> {
   items: readonly T[]
   activeIndex?: number
+  /** Number of visible columns. Each column contains up to rows items. */
   slidesPerView?: number
+  /** Number of columns advanced by next() and previous(). */
   slidesToScroll?: number
+  /** Items per column, filled from top to bottom. Defaults to one row. */
+  rows?: number
   gap?: number
   buffer?: number
   height?: number | string
@@ -172,6 +176,7 @@ export interface ResponsiveBreakpoint {
   breakpoint: number
   slidesPerView?: number
   slidesToScroll?: number
+  rows?: number
   gap?: number
 }
 

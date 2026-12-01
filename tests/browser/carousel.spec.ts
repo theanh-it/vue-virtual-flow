@@ -11,6 +11,90 @@ async function advanced(page: Page) {
   await page.getByText('Advanced options', { exact: true }).click()
 }
 
+for (const rtl of [false, true]) {
+  test(`multiple rows share column positions and navigate together with RTL ${rtl}`, async ({ page }) => {
+    const carousel = await openCarousel(page)
+    await page.getByRole('spinbutton', { name: 'Rows', exact: true }).fill('3')
+    if (rtl) {
+      await advanced(page)
+      await page.getByLabel('RTL', { exact: true }).check()
+    }
+    const geometry = await carousel.evaluate((el) => {
+      const slides = [0, 1, 2, 3].map((index) => el.querySelector(`[data-carousel-index="${index}"]`)!.getBoundingClientRect())
+      return {
+        heights: slides.slice(0, 3).map((slide) => slide.height),
+        lefts: slides.slice(0, 3).map((slide) => slide.left),
+        rowGaps: [slides[1].top - slides[0].bottom, slides[2].top - slides[1].bottom],
+        columnGap: Math.max(slides[0].left, slides[3].left) - Math.min(slides[0].right, slides[3].right),
+        expectedHeight: (el.clientHeight - 32) / 3,
+      }
+    })
+    for (const height of geometry.heights) expect(height).toBeCloseTo(geometry.expectedHeight, 1)
+    expect(new Set(geometry.lefts).size).toBe(1)
+    for (const gap of [...geometry.rowGaps, geometry.columnGap]) expect(gap).toBeCloseTo(16, 1)
+    await carousel.press(rtl ? 'ArrowLeft' : 'ArrowRight')
+    await expect(page.getByText('Active 4', { exact: true })).toBeVisible()
+    await expect.poll(() => carousel.locator('[data-carousel-index="3"]').evaluate((el, isRtl) => {
+      const slide = el.getBoundingClientRect()
+      const viewport = el.closest('.vue-virtual-carousel')!.getBoundingClientRect()
+      return Math.abs(slide[isRtl ? 'right' : 'left'] - viewport[isRtl ? 'right' : 'left'])
+    }, rtl)).toBeLessThan(3)
+    await expect(carousel.locator('.carousel-card[data-in-viewport="true"]')).toHaveCount(9)
+  })
+
+  test(`multi-row autoWidth loops over a partial final column with RTL ${rtl}`, async ({ page }) => {
+    const carousel = await openCarousel(page)
+    await page.getByRole('spinbutton', { name: 'Rows', exact: true }).fill('3')
+    await advanced(page)
+    await page.getByLabel('Auto width', { exact: true }).check()
+    if (rtl) await page.getByLabel('RTL', { exact: true }).check()
+    await page.getByLabel('Continuous loop').check()
+    await page.getByLabel('Settle duration (ms)').fill('0')
+    const offset = () => carousel.evaluate((el, isRtl) => {
+      const first = el.querySelector('[data-carousel-index="0"]')!.getBoundingClientRect()
+      const next = el.querySelector('[data-carousel-index="3"]')!.getBoundingClientRect()
+      return isRtl ? first.right - next.right : next.left - first.left
+    }, rtl)
+    await expect.poll(offset).toBeCloseTo(416, 0)
+    await carousel.press(rtl ? 'ArrowRight' : 'ArrowLeft')
+    await expect(page.getByText('Active 19', { exact: true })).toBeVisible()
+    const indexes = await carousel.locator('[data-carousel-index]').evaluateAll((els) => els.map((el) => el.getAttribute('data-carousel-index')))
+    expect(new Set(indexes).size).toBe(indexes.length)
+    await expect(carousel.locator('[data-carousel-index="18"] .carousel-card')).toHaveAttribute('data-in-viewport', 'true')
+    await expect(carousel.locator('[data-carousel-index="19"] .carousel-card')).toHaveAttribute('data-in-viewport', 'true')
+    await expect(carousel.locator('[data-carousel-index="0"] .carousel-card')).toHaveAttribute('data-in-viewport', 'true')
+    await carousel.press(rtl ? 'ArrowLeft' : 'ArrowRight')
+    await expect(page.getByText('Active 1', { exact: true })).toBeVisible()
+  })
+}
+
+test('automatic height stacks every row and follows changing content height', async ({ page }) => {
+  const carousel = await openCarousel(page)
+  await page.getByRole('spinbutton', { name: 'Rows', exact: true }).fill('2')
+  await advanced(page)
+  await page.getByLabel('Auto height', { exact: true }).check()
+  const geometry = () => carousel.evaluate((el) => {
+    const slides = Array.from(el.querySelectorAll('[data-carousel-index]')).map((item) => ({
+      row: Number(item.getAttribute('data-carousel-index')) % 2,
+      rect: item.getBoundingClientRect(),
+    }))
+    const rowHeights = [0, 1].map((row) => Math.max(...slides.filter((item) => item.row === row).map((item) => item.rect.height)))
+    const first = slides.find((item) => Number(item.row) === 0)!.rect
+    const second = slides.find((item) => Number(item.row) === 1)!.rect
+    return {
+      heightError: Math.abs(el.querySelector('.vue-virtual-carousel__track')!.getBoundingClientRect().height - rowHeights[0] - rowHeights[1] - 16),
+      gapError: Math.abs(second.top - first.top - rowHeights[0] - 16),
+    }
+  })
+  await expect.poll(async () => (await geometry()).heightError).toBeLessThan(1)
+  await expect.poll(async () => (await geometry()).gapError).toBeLessThan(1)
+  const before = await carousel.evaluate((el) => el.getBoundingClientRect().height)
+  await carousel.locator('[data-carousel-index="0"] .carousel-card').evaluate((el) => { (el as HTMLElement).style.minHeight = '600px' })
+  await expect.poll(() => carousel.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(before)
+  await expect.poll(async () => (await geometry()).heightError).toBeLessThan(1)
+  await expect.poll(async () => (await geometry()).gapError).toBeLessThan(1)
+})
+
 test('small consecutive horizontal touch drags settle without scrolling the page', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'CDP touch input is Chromium-specific')
   await page.setViewportSize({ width: 390, height: 600 })
