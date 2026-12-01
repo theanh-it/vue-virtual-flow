@@ -143,6 +143,12 @@
   height: 100%;
 }
 
+.vue-virtual-carousel__track--auto-height {
+  /* Measure intrinsic slide heights, independent of the track's last measured
+     height. Stretching flex slides creates a circular height dependency. */
+  align-items: flex-start;
+}
+
 .vue-virtual-carousel__item {
   position: relative;
   flex-grow: 0;

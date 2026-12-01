@@ -484,7 +484,8 @@ defineExpose<VirtualCarouselExpose>({ next, previous, scrollToIndex, startAutopl
     @mouseenter="hovering = true" @mouseleave="hovering = false"
     @focusin="handleFocusIn" @focusout="handleFocusOut"
   >
-    <div v-if="items.length" ref="track" class="vue-virtual-carousel__track" :style="trackStyle" role="list">
+    <div v-if="items.length" ref="track" class="vue-virtual-carousel__track"
+      :class="{ 'vue-virtual-carousel__track--auto-height': height === 'auto' }" :style="trackStyle" role="list">
       <div v-if="beforeSize > 0" class="vue-virtual-carousel__spacer" :style="{ flexBasis: `${beforeSize}px`, position: flexLayout ? 'relative' : 'absolute' }" aria-hidden="true" />
       <div v-for="record in mountedItems" :key="record.key" :ref="(element) => setItemElement(element, record.index)"
         class="vue-virtual-carousel__item" :data-carousel-index="record.index" :style="itemStyle(record)"

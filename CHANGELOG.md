@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-01
+
+### Fixed
+- **VirtualCarousel**: Keep `height="auto"` slides at their intrinsic height instead of stretching them to the track's last measured height, fixing collapsed or stale height when continuous looping is inactive (including when all slides fit the viewport). Preserve fixed-height layouts and remeasure naturally on image load, content changes, and container resize
+- Add real-browser height regression coverage for fitting and overflowing image collections, loop on/off, container max-width breakpoints, data updates, delayed images, multiple rows, fixed/auto height transitions, and dragging/swiping
+
 ## [0.2.0] - 2026-12-01
 
 ### Changed
