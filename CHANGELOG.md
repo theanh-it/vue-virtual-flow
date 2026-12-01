@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Changed
 - **VirtualCarousel**: Treat responsive breakpoints as inclusive maximum container widths, choosing the smallest matching breakpoint and using base props above the largest breakpoint. Existing responsive configurations need their thresholds and base props adjusted for the new behavior
 
