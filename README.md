@@ -924,13 +924,14 @@ the selected index.
 
 #### Responsive configuration
 
-The largest `breakpoint` not exceeding the carousel container width is used.
-If no breakpoint matches, the base props apply. Omitted fields fall back to
-the base props, not to another breakpoint.
+Breakpoints use inclusive `max-width` matching against the carousel container:
+the smallest `breakpoint` satisfying `containerWidth <= breakpoint` is used.
+Above the largest breakpoint, the base props apply. Breakpoints can be supplied
+in any order. Omitted fields fall back to the base props, not to another breakpoint.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `breakpoint` | `number` | required | Minimum container width in pixels. |
+| `breakpoint` | `number` | required | Maximum container width in pixels, inclusive. |
 | `slidesPerView` | `number` | `slidesPerView` | Columns visible at this breakpoint. |
 | `slidesToScroll` | `number` | `slidesToScroll` | Columns moved by `next()` and `previous()`. |
 | `rows` | `number` | `rows` | Items per column at this breakpoint. |
@@ -939,15 +940,21 @@ the base props, not to another breakpoint.
 ```vue
 <VirtualCarousel
   :items="products"
-  :slides-per-view="1"
+  :slides-per-view="4"
+  :slides-to-scroll="2"
+  :rows="2"
+  :gap="24"
   :responsive="[
-    { breakpoint: 640, slidesPerView: 2, gap: 12 },
-    { breakpoint: 1024, slidesPerView: 3, rows: 2, slidesToScroll: 2, gap: 16 },
+    { breakpoint: 640, slidesPerView: 1, rows: 1, slidesToScroll: 1, gap: 8 },
+    { breakpoint: 1024, slidesPerView: 2, rows: 1, slidesToScroll: 1, gap: 12 },
   ]"
 >
   <template #default="{ item }"><ProductCard :product="item" /></template>
 </VirtualCarousel>
 ```
+
+This shows one column up to 640px, two columns above 640px through 1024px,
+and the base layout of four columns with two rows above 1024px.
 
 #### Slots
 

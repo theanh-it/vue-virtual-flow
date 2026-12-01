@@ -156,17 +156,78 @@ describe('VirtualCarousel', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    { width: 639, columns: 1, rows: 1, step: 1, gap: 8 },
+    { width: 640, columns: 1, rows: 1, step: 1, gap: 8 },
+    { width: 641, columns: 2, rows: 1, step: 2, gap: 12 },
+    { width: 767, columns: 2, rows: 1, step: 2, gap: 12 },
+    { width: 768, columns: 2, rows: 1, step: 2, gap: 12 },
+    { width: 769, columns: 3, rows: 2, step: 2, gap: 16 },
+    { width: 1023, columns: 3, rows: 2, step: 2, gap: 16 },
+    { width: 1024, columns: 3, rows: 2, step: 2, gap: 16 },
+    { width: 1025, columns: 4, rows: 2, step: 3, gap: 24 },
+  ])('applies inclusive max-width breakpoints at container width $width', async ({ width, columns, rows, step, gap }) => {
+    const wrapper = mount(TestVirtualCarousel, {
+      props: {
+        items, slidesPerView: 4, rows: 2, slidesToScroll: 3, gap: 24, buffer: 0, height: 300,
+        responsive: [
+          { breakpoint: 1024, slidesPerView: 3, rows: 2, slidesToScroll: 2, gap: 16 },
+          { breakpoint: 640, slidesPerView: 1, rows: 1, slidesToScroll: 1, gap: 8 },
+          { breakpoint: 768, slidesPerView: 2, rows: 1, slidesToScroll: 2, gap: 12 },
+        ],
+      },
+    })
+    await setViewportWidth(wrapper, width)
+    expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(columns * rows)
+    const first = wrapper.get('[data-carousel-index="0"]').element as HTMLElement
+    expect(parseFloat(first.style.width)).toBeCloseTo((width - (columns - 1) * gap) / columns)
+    wrapper.vm.next('auto')
+    await nextTick()
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe(String(step * rows))
+    wrapper.vm.previous('auto')
+    await nextTick()
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('0')
+    wrapper.unmount()
+  })
+
+  it('uses base props for omitted fields when resizing between max-width breakpoints', async () => {
+    const wrapper = mount(TestVirtualCarousel, {
+      props: {
+        items, slidesPerView: 4, rows: 2, slidesToScroll: 3, gap: 24, buffer: 0, height: 300,
+        responsive: [
+          { breakpoint: 640, slidesPerView: 1, rows: 1, slidesToScroll: 1, gap: 8 },
+          { breakpoint: 1024, slidesPerView: 2 },
+        ],
+      },
+    })
+    await setViewportWidth(wrapper, 640)
+    expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(1)
+    await setViewportWidth(wrapper, 900)
+    expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(4)
+    expect((wrapper.get('[data-carousel-index="0"]').element as HTMLElement).style.width).toBe('438px')
+    wrapper.vm.next('auto')
+    await nextTick()
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('6')
+    await setViewportWidth(wrapper, 1200)
+    expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(8)
+    expect((wrapper.get('[data-carousel-index="6"]').element as HTMLElement).style.width).toBe('282px')
+    await setViewportWidth(wrapper, 640)
+    expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(1)
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('6')
+    wrapper.unmount()
+  })
+
   it('realigns the active item when rows or their responsive override change', async () => {
     const wrapper = mount(TestVirtualCarousel, {
       props: { items, activeIndex: 7, rows: 2, height: 300, responsive: [{ breakpoint: 800, rows: 3, slidesPerView: 2 }] },
     })
-    await setViewportWidth(wrapper, 620)
-    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('6')
     await setViewportWidth(wrapper, 900)
+    expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('6')
+    await setViewportWidth(wrapper, 620)
     expect(wrapper.findAll('.vue-virtual-carousel__item')).toHaveLength(12)
     await wrapper.setProps({ responsive: [{ breakpoint: 800, rows: 4 }] })
     expect(wrapper.emitted('update:activeIndex')?.at(-1)).toEqual([4])
-    await setViewportWidth(wrapper, 620)
+    await setViewportWidth(wrapper, 900)
     expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('4')
     await wrapper.setProps({ rows: 1 })
     expect(wrapper.get('[aria-current="true"]').attributes('data-carousel-index')).toBe('4')

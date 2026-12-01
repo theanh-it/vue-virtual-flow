@@ -11,6 +11,38 @@ async function advanced(page: Page) {
   await page.getByText('Advanced options', { exact: true }).click()
 }
 
+test('responsive carousel follows inclusive max-width container breakpoints', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await page.goto('/#/responsive-carousel')
+  const carousel = page.getByRole('region', { name: 'Responsive product carousel' })
+  const first = carousel.locator('[data-carousel-index="0"]')
+  await expect(first).toBeVisible()
+  for (const { width, columns, step, gap, label } of [
+    { width: 1281, columns: 5, step: 3, gap: 24, label: '> 1280px (Base props)' },
+    { width: 1280, columns: 4, step: 2, gap: 20, label: '≤ 1280px' },
+    { width: 1025, columns: 4, step: 2, gap: 20, label: '≤ 1280px' },
+    { width: 1024, columns: 3, step: 2, gap: 16, label: '≤ 1024px' },
+    { width: 769, columns: 3, step: 2, gap: 16, label: '≤ 1024px' },
+    { width: 768, columns: 2, step: 1, gap: 12, label: '≤ 768px' },
+    { width: 641, columns: 2, step: 1, gap: 12, label: '≤ 768px' },
+    { width: 640, columns: 1, step: 1, gap: 8, label: '≤ 640px' },
+    { width: 1281, columns: 5, step: 3, gap: 24, label: '> 1280px (Base props)' },
+  ]) {
+    await carousel.evaluate((el, nextWidth) => {
+      const style = getComputedStyle(el)
+      const borderWidth = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)
+      el.parentElement!.style.width = `${nextWidth + borderWidth}px`
+    }, width)
+    await expect(page.locator('.heading')).toContainText(`Carousel container: ${width}px`)
+    await expect(page.locator('.breakpoint-card.active')).toHaveCount(1)
+    await expect(page.locator('.breakpoint-card.active strong')).toHaveText(label)
+    await expect(page.locator('.current-config')).toContainText(`${columns} slides per view, ${step} slides to scroll, ${gap}px gap`)
+    await expect.poll(() => first.evaluate((el) => el.getBoundingClientRect().width))
+      .toBeCloseTo((width - (columns - 1) * gap) / columns, 1)
+  }
+  expect(await page.evaluate(() => window.innerWidth)).toBe(1600)
+})
+
 for (const rtl of [false, true]) {
   test(`multiple rows share column positions and navigate together with RTL ${rtl}`, async ({ page }) => {
     const carousel = await openCarousel(page)

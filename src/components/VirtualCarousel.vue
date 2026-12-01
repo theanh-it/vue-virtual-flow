@@ -89,8 +89,8 @@ const keyIndexes = computed(() => new Map(keys.value.map((key, index) => [key, i
 const integer = (value: number, minimum: number, fallback: number) =>
   Math.max(minimum, Math.floor(Number.isFinite(value) ? value : fallback))
 const responsive = computed(() => {
-  const breakpoint = [...(props.responsive ?? [])].sort((a, b) => b.breakpoint - a.breakpoint)
-    .find((entry) => measuredWidth.value >= entry.breakpoint)
+  const breakpoint = [...(props.responsive ?? [])].sort((a, b) => a.breakpoint - b.breakpoint)
+    .find((entry) => measuredWidth.value > 0 && measuredWidth.value <= entry.breakpoint)
   return {
     slidesPerView: integer(breakpoint?.slidesPerView ?? props.slidesPerView, 1, 1),
     slidesToScroll: integer(breakpoint?.slidesToScroll ?? props.slidesToScroll, 1, 1),

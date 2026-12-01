@@ -916,13 +916,15 @@ dữ liệu hoặc layout sẽ hủy chuyển động hiện tại và căn lạ
 
 #### Cấu hình responsive
 
-Component chọn `breakpoint` lớn nhất không vượt quá chiều rộng container của
-carousel. Nếu không có breakpoint phù hợp, component dùng các prop gốc.
-Trường bị bỏ qua dùng prop gốc, không kế thừa từ breakpoint khác.
+Breakpoint dùng cơ chế `max-width`, tính cả giá trị bằng mốc, theo chiều rộng
+container của carousel: chọn `breakpoint` nhỏ nhất thỏa `containerWidth <= breakpoint`.
+Khi chiều rộng lớn hơn breakpoint lớn nhất, component dùng các prop gốc.
+Các breakpoint có thể khai báo theo thứ tự bất kỳ. Trường bị bỏ qua dùng prop gốc,
+không kế thừa từ breakpoint khác.
 
 | Trường | Kiểu | Mặc định | Mô tả |
 | --- | --- | --- | --- |
-| `breakpoint` | `number` | bắt buộc | Chiều rộng tối thiểu của container, tính bằng pixel. |
+| `breakpoint` | `number` | bắt buộc | Chiều rộng tối đa của container, tính bằng pixel và gồm cả giá trị bằng mốc. |
 | `slidesPerView` | `number` | `slidesPerView` | Số cột hiển thị tại breakpoint này. |
 | `slidesToScroll` | `number` | `slidesToScroll` | Số cột di chuyển bởi `next()` và `previous()`. |
 | `rows` | `number` | `rows` | Số item trong mỗi cột tại breakpoint này. |
@@ -931,15 +933,21 @@ Trường bị bỏ qua dùng prop gốc, không kế thừa từ breakpoint kh�
 ```vue
 <VirtualCarousel
   :items="products"
-  :slides-per-view="1"
+  :slides-per-view="4"
+  :slides-to-scroll="2"
+  :rows="2"
+  :gap="24"
   :responsive="[
-    { breakpoint: 640, slidesPerView: 2, gap: 12 },
-    { breakpoint: 1024, slidesPerView: 3, rows: 2, slidesToScroll: 2, gap: 16 },
+    { breakpoint: 640, slidesPerView: 1, rows: 1, slidesToScroll: 1, gap: 8 },
+    { breakpoint: 1024, slidesPerView: 2, rows: 1, slidesToScroll: 1, gap: 12 },
   ]"
 >
   <template #default="{ item }"><ProductCard :product="item" /></template>
 </VirtualCarousel>
 ```
+
+Ví dụ này hiển thị một cột khi rộng tối đa 640px, hai cột khi trên 640px đến
+1024px, và layout gốc gồm bốn cột với hai hàng khi trên 1024px.
 
 #### Slots
 

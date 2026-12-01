@@ -173,6 +173,7 @@ export interface VirtualCarouselProps<T> {
 export type CarouselInteractionPhase = 'idle' | 'pending' | 'dragging' | 'settling' | 'committing'
 
 export interface ResponsiveBreakpoint {
+  /** Inclusive maximum carousel container width in pixels. The smallest matching breakpoint wins. */
   breakpoint: number
   slidesPerView?: number
   slidesToScroll?: number

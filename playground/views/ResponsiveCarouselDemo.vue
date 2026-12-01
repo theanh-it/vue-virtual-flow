@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { faker } from '@faker-js/faker/locale/vi'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import VirtualCarousel from '../../src/components/VirtualCarousel.vue'
 import type { VirtualCarouselExpose } from '../../src/types'
 
@@ -9,7 +9,9 @@ const pageSize = 20
 const carousel = ref<VirtualCarouselExpose>()
 const activeIndex = ref(0)
 const loading = ref(false)
-const viewportWidth = ref(0)
+const carouselContainer = ref<HTMLElement>()
+const containerWidth = ref(0)
+let resizeObserver: ResizeObserver | undefined
 
 faker.seed(20260808)
 
@@ -26,43 +28,41 @@ function createSlides(count: number) {
 const slides = ref(createSlides(pageSize))
 const hasMore = computed(() => slides.value.length < totalItems)
 
-// Responsive breakpoints configuration
+const baseConfig = { slidesPerView: 5, slidesToScroll: 3, gap: 24 }
+
+// Inclusive maximum container widths; larger containers use the base props.
 const responsiveBreakpoints = [
   {
     breakpoint: 1280, // Desktop large
-    slidesPerView: 5,
-    slidesToScroll: 3,
-    gap: 24,
-  },
-  {
-    breakpoint: 1024, // Desktop
     slidesPerView: 4,
     slidesToScroll: 2,
     gap: 20,
   },
   {
-    breakpoint: 768, // Tablet
+    breakpoint: 1024, // Desktop
     slidesPerView: 3,
     slidesToScroll: 2,
     gap: 16,
   },
   {
-    breakpoint: 640, // Mobile large
+    breakpoint: 768, // Tablet
     slidesPerView: 2,
     slidesToScroll: 1,
     gap: 12,
   },
+  {
+    breakpoint: 640, // Mobile large
+    slidesPerView: 1,
+    slidesToScroll: 1,
+    gap: 8,
+  },
 ]
 
 const currentBreakpoint = computed(() => {
-  const sorted = [...responsiveBreakpoints].sort((a, b) => b.breakpoint - a.breakpoint)
-  for (const config of sorted) {
-    if (viewportWidth.value >= config.breakpoint) {
-      return config
-    }
-  }
-  return { slidesPerView: 1, slidesToScroll: 1, gap: 8, breakpoint: 0 }
+  return [...responsiveBreakpoints].sort((a, b) => a.breakpoint - b.breakpoint)
+    .find((config) => containerWidth.value > 0 && containerWidth.value <= config.breakpoint)
 })
+const currentConfig = computed(() => currentBreakpoint.value ?? baseConfig)
 
 async function loadMore() {
   if (loading.value || !hasMore.value) return
@@ -73,26 +73,32 @@ async function loadMore() {
   loading.value = false
 }
 
-function updateViewportWidth() {
-  viewportWidth.value = window.innerWidth
-}
+onMounted(() => {
+  const viewport = carouselContainer.value?.querySelector<HTMLElement>('.vue-virtual-carousel')
+  if (!viewport) return
+  const updateContainerWidth = () => {
+    const width = viewport.clientWidth
+    if (width > 0) containerWidth.value = width
+  }
+  updateContainerWidth()
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(updateContainerWidth)
+    resizeObserver.observe(viewport)
+  }
+})
 
-// Update viewport width on mount and resize
-if (typeof window !== 'undefined') {
-  updateViewportWidth()
-  window.addEventListener('resize', updateViewportWidth)
-}
+onBeforeUnmount(() => resizeObserver?.disconnect())
 </script>
 
 <template>
   <section>
     <div class="heading">
       <div>
-        <p class="eyebrow">Responsive carousel with breakpoints</p>
+        <p class="eyebrow">Responsive carousel with max-width breakpoints</p>
         <h1>Responsive Virtual Carousel</h1>
         <p>
           Showing from slide {{ activeIndex + 1 }}. {{ slides.length }} items loaded.
-          Current viewport: {{ viewportWidth }}px
+          Carousel container: {{ containerWidth }}px
         </p>
       </div>
     </div>
@@ -104,9 +110,9 @@ if (typeof window !== 'undefined') {
           v-for="bp in responsiveBreakpoints" 
           :key="bp.breakpoint"
           class="breakpoint-card"
-          :class="{ active: viewportWidth >= bp.breakpoint && viewportWidth < (responsiveBreakpoints.find(b => b.breakpoint > bp.breakpoint)?.breakpoint || Infinity) }"
+          :class="{ active: currentBreakpoint === bp }"
         >
-          <strong>≥ {{ bp.breakpoint }}px</strong>
+          <strong>≤ {{ bp.breakpoint }}px</strong>
           <div class="breakpoint-details">
             <span>Slides: {{ bp.slidesPerView }}</span>
             <span>Scroll: {{ bp.slidesToScroll }}</span>
@@ -115,13 +121,13 @@ if (typeof window !== 'undefined') {
         </div>
         <div 
           class="breakpoint-card"
-          :class="{ active: viewportWidth < 640 }"
+          :class="{ active: !currentBreakpoint }"
         >
-          <strong>&lt; 640px (Mobile)</strong>
+          <strong>&gt; 1280px (Base props)</strong>
           <div class="breakpoint-details">
-            <span>Slides: 1</span>
-            <span>Scroll: 1</span>
-            <span>Gap: 8px</span>
+            <span>Slides: {{ baseConfig.slidesPerView }}</span>
+            <span>Scroll: {{ baseConfig.slidesToScroll }}</span>
+            <span>Gap: {{ baseConfig.gap }}px</span>
           </div>
         </div>
       </div>
@@ -129,48 +135,50 @@ if (typeof window !== 'undefined') {
       <div class="current-config">
         <strong>🎯 Current Active Config:</strong>
         <span>
-          {{ currentBreakpoint.slidesPerView }} slides per view, 
-          {{ currentBreakpoint.slidesToScroll }} slides to scroll, 
-          {{ currentBreakpoint.gap }}px gap
+          {{ currentConfig.slidesPerView }} slides per view,
+          {{ currentConfig.slidesToScroll }} slides to scroll,
+          {{ currentConfig.gap }}px gap
         </span>
       </div>
     </div>
 
-    <VirtualCarousel
-      ref="carousel"
-      v-model:active-index="activeIndex"
-      :items="slides"
-      :slides-per-view="1"
-      :slides-to-scroll="1"
-      :gap="8"
-      :buffer="2"
-      :height="280"
-      item-key="id"
-      aria-label="Responsive product carousel"
-      :has-more="hasMore"
-      :loading="loading"
-      :load-more-threshold="3"
-      :responsive="responsiveBreakpoints"
-      @load-more="loadMore"
-    >
-      <template #default="{ item, active }">
-        <article
-          class="product-card"
-          :class="{ 'product-card--active': active }"
-          :style="{
-            background: `linear-gradient(135deg, hsl(${item.hue} 70% 55%), hsl(${(item.hue + 30) % 360} 65% 45%))`,
-          }"
-        >
-          <div class="product-card__badge">
-            <span>{{ item.category }}</span>
-          </div>
-          <div class="product-card__content">
-            <h3>{{ item.title }}</h3>
-            <p class="product-card__price">{{ item.price.toLocaleString('vi-VN') }}đ</p>
-          </div>
-        </article>
-      </template>
-    </VirtualCarousel>
+    <div ref="carouselContainer">
+      <VirtualCarousel
+        ref="carousel"
+        v-model:active-index="activeIndex"
+        :items="slides"
+        :slides-per-view="baseConfig.slidesPerView"
+        :slides-to-scroll="baseConfig.slidesToScroll"
+        :gap="baseConfig.gap"
+        :buffer="2"
+        :height="280"
+        item-key="id"
+        aria-label="Responsive product carousel"
+        :has-more="hasMore"
+        :loading="loading"
+        :load-more-threshold="3"
+        :responsive="responsiveBreakpoints"
+        @load-more="loadMore"
+      >
+        <template #default="{ item, active }">
+          <article
+            class="product-card"
+            :class="{ 'product-card--active': active }"
+            :style="{
+              background: `linear-gradient(135deg, hsl(${item.hue} 70% 55%), hsl(${(item.hue + 30) % 360} 65% 45%))`,
+            }"
+          >
+            <div class="product-card__badge">
+              <span>{{ item.category }}</span>
+            </div>
+            <div class="product-card__content">
+              <h3>{{ item.title }}</h3>
+              <p class="product-card__price">{{ item.price.toLocaleString('vi-VN') }}đ</p>
+            </div>
+          </article>
+        </template>
+      </VirtualCarousel>
+    </div>
 
     <div class="carousel-actions">
       <button type="button" @click="carousel?.previous()">
@@ -187,12 +195,12 @@ if (typeof window !== 'undefined') {
     <div class="demo-instructions">
       <h3>💡 How to Test</h3>
       <ol>
-        <li><strong>Resize your browser window</strong> to see the carousel adapt to different screen sizes</li>
-        <li><strong>Mobile (&lt;640px):</strong> Shows 1 slide at a time with 8px gap</li>
-        <li><strong>Mobile Large (≥640px):</strong> Shows 2 slides with 12px gap</li>
-        <li><strong>Tablet (≥768px):</strong> Shows 3 slides with 16px gap</li>
-        <li><strong>Desktop (≥1024px):</strong> Shows 4 slides with 20px gap</li>
-        <li><strong>Desktop Large (≥1280px):</strong> Shows 5 slides with 24px gap</li>
+        <li><strong>Resize your browser window</strong> to change the carousel container width</li>
+        <li><strong>Container ≤640px:</strong> Shows 1 slide at a time with 8px gap</li>
+        <li><strong>640px &lt; container ≤768px:</strong> Shows 2 slides with 12px gap</li>
+        <li><strong>768px &lt; container ≤1024px:</strong> Shows 3 slides with 16px gap</li>
+        <li><strong>1024px &lt; container ≤1280px:</strong> Shows 4 slides with 20px gap</li>
+        <li><strong>Container &gt;1280px:</strong> Uses base props: 5 slides with 24px gap</li>
       </ol>
     </div>
   </section>
