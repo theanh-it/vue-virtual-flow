@@ -64,6 +64,16 @@ async function nextAnimationFrame() {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 }
 
+function touch(identifier: number, clientX: number, clientY = 100): Touch {
+  return { identifier, clientX, clientY } as Touch
+}
+
+function dispatchTouch(element: Element, type: string, touches: Touch[], changedTouches = touches) {
+  const event = new TouchEvent(type, { bubbles: true, cancelable: true, touches, changedTouches })
+  element.dispatchEvent(event)
+  return event
+}
+
 describe('VirtualCarousel', () => {
   it('virtualizes complete columns and marks every row in view', async () => {
     const wrapper = mount(TestVirtualCarousel, {
@@ -702,6 +712,111 @@ describe('VirtualCarousel', () => {
     expect(wrapper.emitted('change')).toBeUndefined()
     await viewport.trigger('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 196, clientY: 100 })
     expect(wrapper.emitted('update:activeIndex')).toEqual([[1]])
+    wrapper.unmount()
+  })
+
+  it('keeps an iOS touch drag alive after pointer cancellation and vertical drift', async () => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items, settleDuration: 0 } })
+    await setViewportWidth(wrapper, 320)
+    const viewport = wrapper.get('.vue-virtual-carousel')
+    const capture = vi.fn()
+    viewport.element.setPointerCapture = capture
+    await viewport.trigger('pointerdown', { pointerId: 41, pointerType: 'touch', clientX: 200, clientY: 100 })
+    dispatchTouch(viewport.element, 'touchstart', [touch(7, 200)])
+    expect(dispatchTouch(viewport.element, 'touchmove', [touch(7, 197, 101)]).defaultPrevented).toBe(true)
+    await nextTick()
+    expect(viewport.classes()).not.toContain('vue-virtual-carousel--dragging')
+    await viewport.trigger('pointercancel', { pointerId: 41, pointerType: 'touch' })
+    dispatchTouch(viewport.element, 'touchmove', [touch(7, 180, 102)])
+    await nextTick()
+    expect(viewport.classes()).toContain('vue-virtual-carousel--dragging')
+    expect(dispatchTouch(viewport.element, 'touchmove', [touch(7, 176, 140)]).defaultPrevented).toBe(true)
+    await nextAnimationFrame()
+    expect(wrapper.get('.vue-virtual-carousel__track').element.getAttribute('style')).toContain('translate3d(-24px, 0, 0)')
+    expect(wrapper.emitted('change')).toBeUndefined()
+    expect(capture).not.toHaveBeenCalled()
+    dispatchTouch(viewport.element, 'touchend', [], [touch(7, 176, 140)])
+    await nextTick()
+    await viewport.trigger('pointerup', { pointerId: 41, pointerType: 'touch' })
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[1]])
+    expect(viewport.element.scrollLeft).toBe(320)
+    wrapper.unmount()
+  })
+
+  it('allows vertical touch scrolling without committing a slide', async () => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items, settleDuration: 0 } })
+    await setViewportWidth(wrapper, 320)
+    const viewport = wrapper.get('.vue-virtual-carousel')
+    dispatchTouch(viewport.element, 'touchstart', [touch(0, 200)])
+    expect(dispatchTouch(viewport.element, 'touchmove', [touch(0, 199, 103)]).defaultPrevented).toBe(false)
+    expect(dispatchTouch(viewport.element, 'touchmove', [touch(0, 198, 120)]).defaultPrevented).toBe(false)
+    expect(dispatchTouch(viewport.element, 'touchmove', [touch(0, 160, 125)]).defaultPrevented).toBe(false)
+    dispatchTouch(viewport.element, 'touchend', [], [touch(0, 160, 125)])
+    await nextTick()
+    expect(wrapper.emitted('change')).toBeUndefined()
+    expect(viewport.classes()).not.toContain('vue-virtual-carousel--dragging')
+    wrapper.unmount()
+  })
+
+  it.each(['touchcancel', 'multitouch'])('recovers after %s without blocking pinch zoom', async (reason) => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items, settleDuration: 0 } })
+    await setViewportWidth(wrapper, 320)
+    const viewport = wrapper.get('.vue-virtual-carousel')
+    dispatchTouch(viewport.element, 'touchstart', [touch(0, 200)])
+    dispatchTouch(viewport.element, 'touchmove', [touch(0, 180)])
+    if (reason === 'multitouch') {
+      dispatchTouch(viewport.element, 'touchstart', [touch(0, 180), touch(1, 250)], [touch(1, 250)])
+      expect(dispatchTouch(viewport.element, 'touchmove', [touch(0, 160), touch(1, 270)]).defaultPrevented).toBe(false)
+    } else dispatchTouch(viewport.element, 'touchcancel', [], [touch(0, 180)])
+    await nextTick()
+    expect(wrapper.emitted('change')).toBeUndefined()
+    expect(viewport.classes()).not.toContain('vue-virtual-carousel--dragging')
+    dispatchTouch(viewport.element, 'touchstart', [touch(2, 200)])
+    dispatchTouch(viewport.element, 'touchmove', [touch(2, 180)])
+    // An unrelated contact ending must not release the active touch.
+    dispatchTouch(viewport.element, 'touchend', [touch(2, 180)], [touch(1, 270)])
+    await nextTick()
+    expect(viewport.classes()).toContain('vue-virtual-carousel--dragging')
+    dispatchTouch(viewport.element, 'touchend', [], [touch(2, 180)])
+    await nextTick()
+    expect(wrapper.emitted('update:activeIndex')).toEqual([[1]])
+    wrapper.unmount()
+  })
+
+  it('keeps controls and no-drag content interactive for native touch events', async () => {
+    const wrapper = mount(TestVirtualCarousel, {
+      props: { items, settleDuration: 0 },
+      slots: { default: () => [h('input'), h('div', { 'data-carousel-no-drag': '' }, 'No drag')] },
+    })
+    await setViewportWidth(wrapper, 320)
+    for (const selector of ['input', '[data-carousel-no-drag]']) {
+      const target = wrapper.get(selector).element
+      dispatchTouch(target, 'touchstart', [touch(0, 200)])
+      expect(dispatchTouch(target, 'touchmove', [touch(0, 150)]).defaultPrevented).toBe(false)
+      dispatchTouch(target, 'touchend', [], [touch(0, 150)])
+    }
+    await nextTick()
+    expect(wrapper.emitted('change')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('preserves an interrupted animation when touchstart follows pointerdown', async () => {
+    const wrapper = mount(TestVirtualCarousel, { props: { items } })
+    await setViewportWidth(wrapper, 320)
+    const viewport = wrapper.get('.vue-virtual-carousel')
+    const track = wrapper.get('.vue-virtual-carousel__track')
+    const animation = { cancel: vi.fn(), onfinish: null, oncancel: null } as unknown as Animation
+    track.element.animate = vi.fn(() => animation)
+    await viewport.trigger('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 200, clientY: 100 })
+    await viewport.trigger('pointermove', { pointerId: 1, pointerType: 'mouse', clientX: 180, clientY: 100 })
+    await viewport.trigger('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 180, clientY: 100 })
+    vi.spyOn(globalThis, 'getComputedStyle').mockReturnValue({ transform: 'matrix(1, 0, 0, 1, -80, 0)' } as CSSStyleDeclaration)
+    await viewport.trigger('pointerdown', { pointerId: 41, pointerType: 'touch', clientX: 200, clientY: 100 })
+    dispatchTouch(viewport.element, 'touchstart', [touch(7, 200)])
+    dispatchTouch(viewport.element, 'touchmove', [touch(7, 180)])
+    await nextAnimationFrame()
+    expect(track.element.getAttribute('style')).toContain('translate3d(-100px, 0, 0)')
+    expect(animation.cancel).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 

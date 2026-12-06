@@ -478,6 +478,8 @@ defineExpose<VirtualCarouselExpose>({ next, previous, scrollToIndex, startAutopl
     @scroll.passive="interaction.handleScroll"
     @pointerdown="interaction.handlePointerDown" @pointermove="interaction.handlePointerMove"
     @pointerup="interaction.handlePointerUp" @pointercancel="interaction.handlePointerCancel"
+    @touchstart.passive="interaction.handleTouchStart" @touchmove="interaction.handleTouchMove"
+    @touchend="interaction.handleTouchEnd" @touchcancel="interaction.handleTouchCancel"
     @lostpointercapture="interaction.handleLostPointerCapture"
     @click.capture="interaction.handleClick" @dragstart="interaction.handleDragStart"
     @wheel.passive="interaction.handleWheel" @keydown="handleKeydown"

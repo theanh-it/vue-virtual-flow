@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **VirtualCarousel**: Handle touch dragging through non-passive touch moves so iOS pointer cancellation does not snap a swipe back to its previous slide. Preserve vertical page scrolling, control interactions, and cancellation when multiple fingers touch the carousel
+
 ## [0.2.1] - 2026-12-01
 
 ### Fixed

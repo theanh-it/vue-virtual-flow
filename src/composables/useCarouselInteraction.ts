@@ -2,6 +2,10 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import type { CarouselInteractionPhase } from '../types'
 import { createCarouselSettleMotion, projectCarouselMomentum } from '../utils/carouselMotion'
 
+type CarouselInput = Pick<PointerEvent,
+  'pointerId' | 'pointerType' | 'button' | 'isPrimary' | 'target' |
+  'clientX' | 'clientY' | 'timeStamp' | 'cancelable' | 'preventDefault'>
+
 interface CarouselInteractionOptions {
   viewport: () => HTMLElement | undefined
   track: () => HTMLElement | undefined
@@ -29,6 +33,7 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
   const dragging = computed(() => phase.value === 'dragging' || pointerSnapped.value)
   const transformed = ref(false)
   let pointerId: number | undefined
+  let touchId: number | undefined
   let pointerType = ''
   let startX = 0
   let startY = 0
@@ -48,7 +53,7 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
   let wheelTimer: ReturnType<typeof setTimeout> | undefined
   let previousSnap = ''
   let snapLocked = false
-  let lastMove: PointerEvent | undefined
+  let lastMove: CarouselInput | undefined
   let disposed = false
 
   const direction = () => options.rtl() ? -1 : 1
@@ -118,7 +123,8 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
     pointerActive.value = false
     pointerSnapped.value = false
     const element = options.viewport()
-    if (id !== undefined && element?.hasPointerCapture?.(id)) element.releasePointerCapture(id)
+    if (touchId === undefined && id !== undefined && element?.hasPointerCapture?.(id)) element.releasePointerCapture(id)
+    touchId = undefined
     window.removeEventListener('pointermove', handlePointerMove)
     window.removeEventListener('pointerup', handlePointerUp)
     window.removeEventListener('pointercancel', handlePointerCancel)
@@ -240,7 +246,7 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
     options.onCommit(options.indexAt(position))
   }
 
-  function handlePointerDown(event: PointerEvent) {
+  function beginPointer(event: CarouselInput) {
     if (pointerId !== undefined || event.isPrimary === false) return
     if (event.pointerType === 'mouse' && (!options.mouseDrag() || event.button !== 0)) return
     if (!['mouse', 'touch', 'pen'].includes(event.pointerType)) return
@@ -279,7 +285,7 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
     window.addEventListener('blur', handleBlur)
   }
 
-  function handlePointerMove(event: PointerEvent) {
+  function movePointer(event: CarouselInput) {
     if (pointerId !== event.pointerId || event === lastMove) return
     lastMove = event
     if (pointerSnapped.value) {
@@ -299,7 +305,7 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
       }
       lockSnap()
       phase.value = 'dragging'
-      options.viewport()?.setPointerCapture?.(event.pointerId)
+      if (touchId === undefined) options.viewport()?.setPointerCapture?.(event.pointerId)
     }
     if (phase.value !== 'dragging') return
     if (event.cancelable) event.preventDefault()
@@ -340,7 +346,7 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
     })
   }
 
-  function finishPointer(event?: PointerEvent, cancelled = false) {
+  function finishPointer(event?: CarouselInput, cancelled = false) {
     if (pointerId === undefined || (event && pointerId !== event.pointerId)) return
     const wasDragging = phase.value === 'dragging'
     const wasSnapped = pointerSnapped.value
@@ -379,10 +385,68 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
     clickTimer = setTimeout(() => { suppressClick = false }, 0)
   }
 
-  function handlePointerUp(event: PointerEvent) { finishPointer(event) }
-  function handlePointerCancel(event: PointerEvent) { finishPointer(event, true) }
+  function handlePointerDown(event: PointerEvent) {
+    if (touchId === undefined) beginPointer(event)
+  }
+  function handlePointerMove(event: PointerEvent) {
+    if (touchId === undefined) movePointer(event)
+  }
+  function handlePointerUp(event: PointerEvent) {
+    if (touchId === undefined) finishPointer(event)
+  }
+  function handlePointerCancel(event: PointerEvent) {
+    if (touchId === undefined) finishPointer(event, true)
+  }
+
+  function touchInput(event: TouchEvent, touch: Touch): CarouselInput {
+    return {
+      pointerId: touch.identifier, pointerType: 'touch', button: 0, isPrimary: true,
+      target: event.target, clientX: touch.clientX, clientY: touch.clientY,
+      timeStamp: event.timeStamp, cancelable: event.cancelable,
+      preventDefault: () => event.preventDefault(),
+    }
+  }
+
+  function handleTouchStart(event: TouchEvent) {
+    if (event.touches.length !== 1) {
+      if (touchId !== undefined) finishPointer(undefined, true)
+      return
+    }
+    const touch = event.touches[0]
+    // Browsers send pointerdown before touchstart. Adopt that pending gesture
+    // without restarting an interrupted animation, then use only Touch Events.
+    if (pointerId !== undefined) {
+      if (pointerType !== 'touch' || phase.value !== 'pending') return
+      pointerId = touch.identifier
+    } else beginPointer(touchInput(event, touch))
+    if (pointerId !== undefined) touchId = touch.identifier
+  }
+
+  function handleTouchMove(event: TouchEvent) {
+    if (touchId === undefined) return
+    const touch = Array.from(event.touches).find((touch) => touch.identifier === touchId)
+    if (!touch) return
+    // Prevent native scrolling on the first horizontal move, even before the
+    // drag threshold. On iOS, cancelling pointermove alone cannot do this.
+    if (phase.value === 'pending' && Math.abs(touch.clientX - startX) > Math.abs(touch.clientY - startY) && event.cancelable) {
+      event.preventDefault()
+    }
+    movePointer(touchInput(event, touch))
+  }
+
+  function handleTouchEnd(event: TouchEvent) {
+    const touch = Array.from(event.changedTouches).find((touch) => touch.identifier === touchId)
+    if (touch) finishPointer(touchInput(event, touch))
+  }
+
+  function handleTouchCancel(event: TouchEvent) {
+    const touch = Array.from(event.changedTouches).find((touch) => touch.identifier === touchId)
+    if (touch) finishPointer(touchInput(event, touch), true)
+  }
+
   function handleBlur() { finishPointer(undefined, true) }
   function handleLostPointerCapture(event: PointerEvent) {
+    if (touchId !== undefined) return
     // Touch starts with implicit capture on the touched child. Its bubbled loss
     // when capture transfers to the viewport must not cancel the new drag.
     if (event.target === options.viewport() && pointerId === event.pointerId && phase.value === 'dragging') finishPointer(event, true)
@@ -423,5 +487,6 @@ export function useCarouselInteraction(options: CarouselInteractionOptions) {
     phase, busy, dragging, pointerActive, transformed, read, write, cancel, commit, navigate, displayedPosition,
     handleScroll, handlePointerDown, handlePointerMove, handlePointerUp,
     handlePointerCancel, handleLostPointerCapture, handleClick, handleWheel, handleDragStart,
+    handleTouchStart, handleTouchMove, handleTouchEnd, handleTouchCancel,
   }
 }
