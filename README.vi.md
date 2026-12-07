@@ -763,8 +763,9 @@ sổ dữ liệu hợp lý ở component cha. Virtualization giới hạn DOM v�
 
 ### VirtualCarousel
 
-`VirtualCarousel` là carousel headless có scroll snap ngang và virtualize các
-slide. `activeIndex` là index của slide đầu tiên trong vùng nhìn hiện tại.
+`VirtualCarousel` là carousel headless, ảo hóa slide và dùng một bộ chuyển động
+bằng transform. `activeIndex` là index của item đầu tiên
+trong cột đang chọn.
 
 #### Ví dụ
 
@@ -855,7 +856,7 @@ rộng nhất trong cột, còn từng item giữ chiều rộng riêng. Cột c
 | `gap` | `number` | `0` | Khoảng cách ngang và dọc giữa các slide, tính bằng pixel. |
 | `buffer` | `number` | `1` | Số cột mount thêm trước và sau nhóm đang hiển thị. |
 | `height` | `number \| string` | `"auto"` | Chiều cao carousel. |
-| `itemKey` | `keyof T \| (item, index) => PropertyKey` | `id`, `key` hoặc index | Định danh ổn định cho mỗi slide. |
+| `itemKey` | `keyof T \| (item, index) => PropertyKey` | `id`, `key` hoặc identity của item | Định danh ổn định và duy nhất cho mỗi slide. |
 | `ariaLabel` | `string` | `"Carousel"` | Nhãn hỗ trợ khả năng tiếp cận. |
 | `hasMore` | `boolean` | `false` | Cho biết vẫn còn trang dữ liệu tiếp theo. |
 | `loading` | `boolean` | `false` | Ngăn request `load-more` bị lặp. |
@@ -868,16 +869,15 @@ rộng nhất trong cột, còn từng item giữ chiều rộng riêng. Cột c
 | `mouseDragMode` | `'drag' \| 'snap'` | `'drag'` | `drag` kéo theo con trỏ tới khi thả. `snap` bắt đầu chuyển một slide ngay khi kéo chuột ngang đủ `dragThreshold`, tối đa một lần mỗi lần nhấn. |
 | `dragThreshold` | `number` | `8` | Khoảng di chuyển con trỏ để nhận diện và commit thao tác kéo, tính bằng pixel. |
 | `momentum` | `boolean` | `true` | Chiếu vận tốc lúc thả thành quán tính rồi giảm tốc về slide đích. |
-| `settleDuration` | `number` | `250` | Thời lượng nền của animation drag/loop; `0` chuyển tức thì. Cuộn native qua API vẫn dùng tham số `behavior`. |
-| `nativeSnap` | `boolean` | `true` | Dùng CSS snap cho wheel/API. Đặt `false` khi lồng trong container có snap để căn slide bằng bộ điều khiển chuyển động. Loop luôn dùng cơ chế này. |
+| `settleDuration` | `number` | `250` | Thời lượng chuyển động smooth, tính bằng ms; `0` chuyển tức thì. `behavior="auto"` và bước nhảy API xa luôn tức thì. |
 | `autoWidth` | `boolean` | `false` | Đo chiều rộng riêng của từng slide; nội dung slot cần có chiều rộng xác định. Thay thế `slidesPerView` khi tính chiều rộng. |
 | `estimatedItemWidth` | `number` | `240` | Chiều rộng ước lượng cho slide chưa được mount khi bật `autoWidth`. |
-| `rtl` | `boolean` | `false` | Layout phải sang trái, bao gồm drag, native scroll và phím mũi tên. |
-| `loop` | `boolean` | `false` | Loop liên tục theo hai hướng, độc lập với `autoplayLoop`. Tự tắt khi toàn bộ item vừa viewport. |
+| `rtl` | `boolean` | `false` | Layout phải sang trái, bao gồm drag, transform và phím mũi tên. |
+| `loop` | `boolean` | `false` | Loop liên tục theo hai hướng, độc lập với `autoplayLoop`. Tự tắt khi toàn bộ item vừa viewport hoặc slide quá rộng khiến wrap cần nhân bản instance. |
 | `keepAlive` | `boolean` | `false` | Giữ instance và state cục bộ của slide đã xem trong cache giới hạn. |
 | `maxCachedItems` | `number` | `20` | Số slide cache/pin ngoài vùng render tối đa; không tính slide đang hiển thị/buffer và một slide có focus. |
 | `pinnedIndexes` | `readonly number[]` | `[]` | Giữ các index này mounted ngay cả khi `keepAlive=false`; dùng ngân sách cache ngoài vùng render. |
-| `responsive` | `ResponsiveBreakpoint[]` | `undefined` | Ghi đè số cột, số hàng, bước cuộn và khoảng cách theo breakpoint chiều rộng container. |
+| `responsive` | `readonly ResponsiveBreakpoint[]` | `undefined` | Ghi đè số cột, số hàng, bước cuộn và khoảng cách theo breakpoint chiều rộng container. |
 
 Thao tác cảm ứng có khóa hướng: vuốt dọc tiếp tục cuộn trang, còn vuốt ngang
 di chuyển carousel và tự căn vào slide gần nhất. Trong lúc kéo, track di chuyển
@@ -889,8 +889,8 @@ thả sẽ bỏ qua quán tính. Kéo ngang từ ngưỡng `dragThreshold` sẽ 
 khi chưa đi qua nửa chiều rộng slide.
 
 Để chuyển ngay khi kéo chuột nhẹ, dùng `mouse-drag-mode="snap"` và
-`:drag-threshold="4"`. Animation bắt đầu và `activeIndex` cập nhật trước khi
-thả chuột; muốn chuyển tiếp cần thả rồi nhấn lại. Cảm ứng và bút vẫn căn slide khi thả.
+`:drag-threshold="4"`. Animation bắt đầu trước khi thả chuột; `activeIndex` cập nhật khi animation
+kết thúc. Muốn chuyển tiếp cần thả rồi nhấn lại. Cảm ứng và bút vẫn căn slide khi thả.
 
 Button và link giữ hành vi click bình thường. Input và phần tử có
 `data-carousel-no-drag` không bắt đầu drag; input giữ hành vi phím mũi tên riêng.
@@ -909,8 +909,7 @@ State cần tồn tại lâu dài vẫn nên lưu bên ngoài theo `itemKey` ổ
 
 `loop` di chuyển các slide có key quanh chu kỳ hiện tại, không tạo instance trùng.
 `autoplayLoop` chỉ quay về đầu khi không bật loop liên tục. Demo tắt tải thêm khi
-bật loop để biên collection cố định. Loop dùng cùng bộ điều khiển chuyển động để
-căn slide sau khi wheel dừng, tránh native snap bám theo node vừa đổi chu kỳ.
+bật loop để biên collection cố định. Wheel dùng chung bộ điều khiển chuyển động để căn slide ở cả chế độ finite và loop.
 Component vẫn hỗ trợ `load-more`. Thay đổi
 dữ liệu hoặc layout sẽ hủy chuyển động hiện tại và căn lại index đang chọn.
 
@@ -974,7 +973,7 @@ Ví dụ này hiển thị một cột khi rộng tối đa 640px, hai cột khi
 | `previous(behavior?)` | Lùi lại `slidesToScroll` slide. | `carousel?.previous()` |
 | `scrollToIndex(index, options?)` | Đưa index thành slide đầu tiên trong vùng nhìn. | `carousel?.scrollToIndex(10, { behavior: 'smooth' })` |
 | `startAutoplay()` | Bắt đầu hoặc khởi động lại timer khi `autoplay` là true và có item. | `carousel?.startAutoplay()` |
-| `stopAutoplay()` | Xóa timer hiện tại; đặt `autoplay=false` nếu muốn giữ chế độ tự động ở trạng thái tắt. | `carousel?.stopAutoplay()` |
+| `stopAutoplay()` | Dừng autoplay tới khi gọi `startAutoplay()` hoặc bật/tắt lại prop `autoplay`. | `carousel?.stopAutoplay()` |
 
 #### Điều khiển bàn phím
 
@@ -1024,12 +1023,42 @@ const products = ref(loadProducts())
 | Thao tác / điều kiện | Kết quả |
 | --- | --- |
 | `autoplay=true` | Tự chạy, kể cả khi collection `items` ban đầu rỗng nhận được dữ liệu. |
-| `stopAutoplay()` | Xóa timer hiện tại. Điều hướng hoặc sự kiện con trỏ sau đó có thể khởi động lại nếu `autoplay` vẫn là true. |
+| `stopAutoplay()` | Giữ trạng thái dừng qua các lần điều hướng/kéo. Gọi `startAutoplay()` hoặc bật/tắt lại `autoplay` để tiếp tục. |
 | `startAutoplay()` | Bắt đầu hoặc khởi động lại timer khi `autoplay` là true và có item. |
 | `autoplay=false` | Tắt tự động chuyển slide cho tới khi prop được bật lại. |
 | `autoplayLoop` | Khi tới cuối, true quay về đầu; false dừng timer. |
 | `pauseOnHover` | Khi là true, rê chuột vào sẽ tạm dừng; rời chuột sẽ chạy tiếp nếu autoplay đang bật. |
 | Đổi cấu hình autoplay | `autoplayDelay`, `autoplayLoop` và `pauseOnHover` có hiệu lực ngay khi component đang chạy. |
+
+#### Chuyển từ các implementation carousel trước
+
+`VirtualCarousel` là entry point carousel duy nhất. Cập nhật import và cấu hình
+cũ trước khi nâng cấp:
+
+| API đã bỏ | Thay bằng |
+| --- | --- |
+| `VirtualCarouselV2` | `VirtualCarousel` |
+| `VirtualCarouselV2Props`, `VirtualCarouselV2Expose`, `VirtualCarouselV2ChangeEvent` | Các type `VirtualCarousel*` tương ứng |
+| `VirtualCarouselV2ItemKey`, `VirtualCarouselV2Breakpoint`, `VirtualCarouselV2Phase` | `ItemKey`, `ResponsiveBreakpoint`, `CarouselInteractionPhase` |
+| `nativeSnap` | Bỏ prop; mọi thao tác đều dùng transform để căn slide. |
+| CSS class V2 và `data-carousel-v2-index` | `.vue-virtual-carousel*` và `data-carousel-index` |
+| Phase `committing` | State được cập nhật trước khi về `idle`. |
+
+Dùng ref methods để điều hướng và `activeIndex`/`inViewport` để đọc trạng thái,
+thay cho đọc/ghi `scrollLeft` hoặc nghe native scroll event. `activeIndex` và
+`visible` cập nhật khi chuyển động kết thúc; `inViewport` theo vị trí đang hiển
+thị. Điều hướng liên tiếp cộng dồn đích đến; nhảy xa chuyển tức thì. Thay đổi dữ
+liệu/layout hủy chuyển động và giữ item đang chọn theo key khi có thể.
+
+Touch Events xử lý cảm ứng; Pointer Events xử lý chuột và bút. Swipe một ngón đã
+khóa hướng ngang vẫn căn slide khi trình duyệt hủy touch stream, không dùng
+momentum; pinch zoom hủy điều hướng. Hỗ trợ reduced motion. Một item có focus có
+thể được giữ ngoài ngân sách cache. Loop tự chuyển về finite khi nội dung vừa
+viewport hoặc `cycleWidth < viewportWidth + maxColumnWidth`.
+
+Demo chính tại `/#/carousel` có chế độ full-width, 1.000 slide, nhảy tới index,
+cấu hình responsive và pin slide. Ví dụ responsive riêng nằm tại
+`/#/responsive-carousel`.
 
 ### SkeletonLoader
 

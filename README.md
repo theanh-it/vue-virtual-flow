@@ -764,9 +764,9 @@ but it does not remove objects from `items`.
 
 ### VirtualCarousel
 
-`VirtualCarousel` is a headless horizontal carousel with scroll snapping and
-virtualized slides. `activeIndex` represents the first slide in the current
-view.
+`VirtualCarousel` is a headless horizontal carousel with virtualized slides and
+a single transform-based motion engine. `activeIndex` represents the selected
+column's first item.
 
 #### Example
 
@@ -857,7 +857,7 @@ items retain their intrinsic widths. The final column may contain fewer items.
 | `gap` | `number` | `0` | Horizontal and vertical gap between slides in pixels. |
 | `buffer` | `number` | `1` | Extra mounted columns before and after the visible group. |
 | `height` | `number \| string` | `"auto"` | Carousel height. |
-| `itemKey` | `keyof T \| (item, index) => PropertyKey` | `id`, `key`, or index | Stable identity for each slide. |
+| `itemKey` | `keyof T \| (item, index) => PropertyKey` | `id`, `key`, or item identity | Stable unique identity for each slide. |
 | `ariaLabel` | `string` | `"Carousel"` | Accessible carousel label. |
 | `hasMore` | `boolean` | `false` | Indicates that another page can be loaded. |
 | `loading` | `boolean` | `false` | Prevents duplicate `load-more` requests. |
@@ -870,16 +870,15 @@ items retain their intrinsic widths. The final column may contain fewer items.
 | `mouseDragMode` | `'drag' \| 'snap'` | `'drag'` | `drag` follows the pointer until release. `snap` starts moving one slide as soon as horizontal mouse movement reaches `dragThreshold`, once per press. |
 | `dragThreshold` | `number` | `8` | Pointer movement in pixels required to recognize and commit a drag. |
 | `momentum` | `boolean` | `true` | Projects release velocity and decelerates into the destination. |
-| `settleDuration` | `number` | `250` | Base duration in milliseconds for drag/loop settling; `0` makes it instant. Native API scrolling still uses its `behavior` argument. |
-| `nativeSnap` | `boolean` | `true` | Uses native CSS snap for wheel/API scrolling. Set to `false` inside another snap container to settle with the motion controller instead. Loop always uses controlled settling. |
+| `settleDuration` | `number` | `250` | Duration in milliseconds for smooth transitions; `0` makes them instant. `behavior="auto"` and distant API jumps are immediate. |
 | `autoWidth` | `boolean` | `false` | Measures each slide's intrinsic width; set the width of the slot content. Overrides `slidesPerView` for sizing. |
 | `estimatedItemWidth` | `number` | `240` | Estimated width in pixels for unmounted slides in `autoWidth` mode. |
-| `rtl` | `boolean` | `false` | Right-to-left layout, pointer movement, native scrolling, and arrow keys. |
-| `loop` | `boolean` | `false` | Continuous looping in either direction, separate from `autoplayLoop`. Disabled when all items fit in the viewport. |
+| `rtl` | `boolean` | `false` | Right-to-left layout, pointer movement, transforms, and arrow keys. |
+| `loop` | `boolean` | `false` | Continuous looping in either direction, separate from `autoplayLoop`. Disabled when all items fit or a wide slide would require duplicate instances to fill the wrap. |
 | `keepAlive` | `boolean` | `false` | Retains recently viewed slide instances and their local state in a bounded cache. |
 | `maxCachedItems` | `number` | `20` | Maximum additional offscreen cached/pinned slides. Visible/buffered slides and one focused slide are not counted. |
 | `pinnedIndexes` | `readonly number[]` | `[]` | Slide indices to retain even with `keepAlive=false`; consumes the offscreen cache budget. |
-| `responsive` | `ResponsiveBreakpoint[]` | `undefined` | Overrides columns, rows, scroll step, and gap at container-width breakpoints. |
+| `responsive` | `readonly ResponsiveBreakpoint[]` | `undefined` | Overrides columns, rows, scroll step, and gap at container-width breakpoints. |
 
 Touch gestures use directional locking: vertical gestures continue scrolling the
 page, while horizontal gestures move the carousel and snap to the nearest slide.
@@ -892,8 +891,8 @@ horizontal drag of at least `dragThreshold` pixels commits one slide even when i
 slide midpoint.
 
 For immediate mouse navigation, use `mouse-drag-mode="snap"` with
-`:drag-threshold="4"`. The transition starts and `activeIndex` updates before
-mouse release; further movement is ignored until the next press. Touch and pen
+`:drag-threshold="4"`. The transition starts before mouse release; `activeIndex` commits when it
+finishes. Further movement is ignored until the next press. Touch and pen
 gestures still settle on release.
 
 Buttons and links keep their normal click behavior. Form fields and
@@ -915,8 +914,7 @@ state should still be stored outside slides by a stable `itemKey`.
 
 `loop` repositions each keyed slide around the current cycle without creating
 duplicate component instances. `autoplayLoop` only rewinds a non-looping carousel.
-Loop mode uses the same motion controller to settle wheel input after it stops,
-instead of relying on native snap points that change during cycle recentering.
+Wheel input uses the same motion controller in finite and loop modes.
 The demo disables incremental loading while continuous loop is enabled so that
 the collection's boundaries remain fixed. The component still supports
 `load-more`; changing data or geometry cancels the current transition and realigns
@@ -981,7 +979,7 @@ and the base layout of four columns with two rows above 1024px.
 | `previous(behavior?)` | Moves back by `slidesToScroll`. | `carousel?.previous()` |
 | `scrollToIndex(index, options?)` | Makes the index the first visible slide. | `carousel?.scrollToIndex(10, { behavior: 'smooth' })` |
 | `startAutoplay()` | Starts or restarts the timer when `autoplay` is true and items are available. | `carousel?.startAutoplay()` |
-| `stopAutoplay()` | Clears the current timer; set `autoplay=false` to keep automatic progression disabled. | `carousel?.stopAutoplay()` |
+| `stopAutoplay()` | Stops autoplay until `startAutoplay()` or an `autoplay` prop toggle. | `carousel?.stopAutoplay()` |
 
 #### Keyboard controls
 
@@ -1031,12 +1029,43 @@ const products = ref(loadProducts())
 | Action / condition | Result |
 | --- | --- |
 | `autoplay=true` | Starts automatically, including when an initially empty `items` collection receives data. |
-| `stopAutoplay()` | Clears the current timer. Later navigation or pointer events may restart it when `autoplay` remains true. |
+| `stopAutoplay()` | Stops autoplay persistently across navigation and gestures. Call `startAutoplay()` or toggle `autoplay` to resume. |
 | `startAutoplay()` | Starts or restarts the timer when `autoplay` is true and items are available. |
 | `autoplay=false` | Disables automatic progression until the prop is enabled again. |
 | `autoplayLoop` | At the end, true returns to the start; false stops the timer. |
 | `pauseOnHover` | When true, hovering pauses the timer; leaving resumes it if autoplay is enabled. |
 | Change autoplay settings | `autoplayDelay`, `autoplayLoop`, and `pauseOnHover` take effect at runtime. |
+
+#### Migration from earlier carousel implementations
+
+`VirtualCarousel` is the only carousel entry point. Update older imports and
+configuration before upgrading:
+
+| Removed API | Replacement |
+| --- | --- |
+| `VirtualCarouselV2` | `VirtualCarousel` |
+| `VirtualCarouselV2Props`, `VirtualCarouselV2Expose`, `VirtualCarouselV2ChangeEvent` | Corresponding `VirtualCarousel*` types |
+| `VirtualCarouselV2ItemKey`, `VirtualCarouselV2Breakpoint`, `VirtualCarouselV2Phase` | `ItemKey`, `ResponsiveBreakpoint`, `CarouselInteractionPhase` |
+| `nativeSnap` | Remove the prop; all inputs use transform snapping. |
+| V2 CSS classes and `data-carousel-v2-index` | `.vue-virtual-carousel*` and `data-carousel-index` |
+| Phase `committing` | State commits before returning to `idle`. |
+
+Use ref methods for navigation and `activeIndex`/`inViewport` for state instead
+of reading/writing `scrollLeft` or relying on native scroll events. `activeIndex`
+and `visible` commit at rest; `inViewport` follows motion. Repeated navigation
+accumulates destinations, while distant jumps are immediate. Data/layout changes
+cancel motion and preserve the selected key when possible.
+
+Touch Events own touch input; Pointer Events own mouse and pen input. An
+established horizontal single-touch swipe cancelled by the browser still settles
+without momentum; pinch zoom cancels navigation. Reduced motion is respected.
+One focused item may remain mounted beyond the offscreen cache budget. Looping
+falls back to finite navigation when content fits or
+`cycleWidth < viewportWidth + maxColumnWidth`.
+
+The main demo at `/#/carousel` includes full-width mode, 1,000 slides, direct
+index navigation, responsive controls and pinning. The responsive example remains
+at `/#/responsive-carousel`.
 
 ### SkeletonLoader
 

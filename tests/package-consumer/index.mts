@@ -8,6 +8,7 @@ import VueVirtualScroll, {
   WindowGirdVirtualScroll,
   type VirtualListProps,
   type VirtualCarouselProps,
+  type VirtualCarouselExpose,
   type VirtualScrollExpose,
   type VirtualScrollProps,
   type WindowGirdVirtualScrollProps,
@@ -41,11 +42,11 @@ const carouselProps: VirtualCarouselProps<Row> = {
   dragThreshold: 8,
   momentum: true,
   settleDuration: 250,
-  nativeSnap: false,
 }
 const simpleProps: VirtualListProps<Row> = {
   items: [{ id: 1, label: 'one' }],
 }
+const navigateCarousel = (carousel: VirtualCarouselExpose) => carousel.scrollToIndex(3, { behavior: 'smooth' })
 const chatProps: ChatVirtualScrollProps<Row> = {
   items: props.items,
   itemsVersion: 1,
@@ -71,6 +72,7 @@ const gridProps: WindowGirdVirtualScrollProps<Row> = {
 void [
   plugin,
   carouselProps,
+  navigateCarousel,
   VirtualCarousel,
   props,
   simpleProps,

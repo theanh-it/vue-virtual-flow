@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { faker } from '@faker-js/faker/locale/vi'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import VirtualCarousel from '../../src/components/VirtualCarousel.vue'
 import type { VirtualCarouselExpose } from '../../src/types'
 
-const totalItems = 200
+const totalItems = 1000
 const pageSize = 20
 const carousel = ref<VirtualCarouselExpose>()
 const activeIndex = ref(0)
@@ -21,7 +21,6 @@ const mouseDragMode = ref<'drag' | 'snap'>('snap')
 const momentum = ref(true)
 const dragThreshold = ref(4)
 const settleDuration = ref(250)
-const nativeSnap = ref(true)
 const autoWidth = ref(false)
 const autoHeight = ref(false)
 const rtl = ref(false)
@@ -29,6 +28,15 @@ const loop = ref(false)
 const keepAlive = ref(false)
 const maxCachedItems = ref(20)
 const selectedSlide = ref<number>()
+const fullWidth = ref(false)
+const responsive = ref(false)
+const pinFirst = ref(false)
+const target = ref(20)
+const breakpoints = [
+  { breakpoint: 640, slidesPerView: 1, slidesToScroll: 1, rows: 1, gap: 0 },
+  { breakpoint: 1024, slidesPerView: 2, slidesToScroll: 1, rows: 1, gap: 12 },
+]
+let loadTimer: ReturnType<typeof setTimeout> | undefined
 
 faker.seed(20260729)
 
@@ -46,23 +54,37 @@ function createSlides(count: number) {
 const slides = ref(createSlides(pageSize))
 const hasMore = computed(() => slides.value.length < totalItems)
 
-async function loadMore() {
-  if (loading.value || !hasMore.value) return
-
-  loading.value = true
-  await new Promise((resolve) => setTimeout(resolve, 1_000))
-  slides.value.push(...createSlides(pageSize))
+function cancelLoad() {
+  if (loadTimer !== undefined) clearTimeout(loadTimer)
+  loadTimer = undefined
   loading.value = false
 }
+function loadMore() {
+  if (loading.value || !hasMore.value || loop.value) return
+  loading.value = true
+  loadTimer = setTimeout(() => {
+    loadTimer = undefined
+    if (!loop.value) slides.value.push(...createSlides(Math.min(pageSize, totalItems - slides.value.length)))
+    loading.value = false
+  }, 1000)
+}
+function loadAll() {
+  cancelLoad()
+  slides.value.push(...createSlides(totalItems - slides.value.length))
+}
+function jump() {
+  if (Number.isFinite(target.value)) carousel.value?.scrollToIndex(target.value - 1)
+}
+onBeforeUnmount(cancelLoad)
 </script>
 
 <template>
-  <section>
+  <section class="carousel-demo" :class="{ 'carousel-demo--full-width': fullWidth }">
     <div class="heading carousel-heading">
       <div>
         <p class="eyebrow">Horizontal virtualized slides</p>
         <h1>Virtual Carousel</h1>
-        <p>
+        <p role="status">
           Showing from slide {{ activeIndex + 1 }}. {{ slides.length }} items
           loaded.
         </p>
@@ -71,6 +93,7 @@ async function loadMore() {
       </div>
 
       <div class="carousel-settings">
+        <label><input v-model="fullWidth" type="checkbox" />Full width</label>
         <label>
           Columns
           <input v-model.number="slidesPerView" type="number" min="1" max="6" />
@@ -120,9 +143,10 @@ async function loadMore() {
     <details class="carousel-options">
       <summary>Advanced options</summary>
       <div class="carousel-settings">
+        <label><input v-model="responsive" type="checkbox" />Responsive</label>
+        <label><input v-model="pinFirst" type="checkbox" />Pin first slide</label>
         <label><input v-model="momentum" type="checkbox" />Momentum</label>
         <label>Settle duration (ms)<input v-model.number="settleDuration" type="number" min="0" max="1000" /></label>
-        <label><input v-model="nativeSnap" type="checkbox" />Native snap</label>
         <label><input v-model="autoWidth" type="checkbox" />Auto width</label>
         <label><input v-model="autoHeight" type="checkbox" />Auto height</label>
         <label><input v-model="rtl" type="checkbox" />RTL</label>
@@ -156,12 +180,13 @@ async function loadMore() {
       :momentum="momentum"
       :drag-threshold="dragThreshold"
       :settle-duration="settleDuration"
-      :native-snap="nativeSnap"
       :auto-width="autoWidth"
       :rtl="rtl"
       :loop="loop"
       :keep-alive="keepAlive"
       :max-cached-items="maxCachedItems"
+      :pinned-indexes="pinFirst ? [0] : []"
+      :responsive="responsive ? breakpoints : undefined"
       @load-more="loadMore"
     >
       <template #default="{ item, index, active, inViewport }">
@@ -192,6 +217,27 @@ async function loadMore() {
       <button v-if="autoplay" type="button" @click="carousel?.stopAutoplay()">Stop</button>
       <button v-if="autoplay" type="button" @click="carousel?.startAutoplay()">Start</button>
     </div>
+    <form class="carousel-settings carousel-jump" @submit.prevent="jump">
+      <label for="carousel-target">Go to slide
+        <input id="carousel-target" v-model.number="target" type="number" min="1" :max="slides.length" required />
+      </label>
+      <button type="submit">Go</button>
+      <button type="button" @click="loadAll">Load all 1,000</button>
+    </form>
+    <p v-if="responsive">Container ≤640px: 1 column; ≤1024px: 2 columns. Larger containers use the controls above.</p>
     <p v-if="selectedSlide !== undefined">Selected slide {{ selectedSlide + 1 }}</p>
   </section>
 </template>
+
+<style scoped>
+.carousel-demo { width: min(760px, calc(100% - 2rem)); margin: 0 auto; }
+.carousel-demo--full-width { width: 100%; }
+.carousel-demo--full-width .vue-virtual-carousel { border: 0; border-radius: 0; box-shadow: none; }
+.carousel-demo--full-width > .heading,
+.carousel-demo--full-width > .carousel-options,
+.carousel-demo--full-width > .carousel-actions,
+.carousel-demo--full-width > .carousel-jump,
+.carousel-demo--full-width > p { width: min(1100px, calc(100% - 2rem)); margin-left: auto; margin-right: auto; }
+.carousel-actions { flex-wrap: wrap; }
+.carousel-jump { margin-top: 1rem; align-items: end; }
+</style>

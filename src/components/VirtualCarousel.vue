@@ -1,53 +1,21 @@
 <script setup lang="ts" generic="T">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
+import { createCarouselGeometry, modulo, positiveInteger } from '../carousel/geometry'
 import { useItemKey } from '../composables/useItemKey'
-import { useCarouselInteraction } from '../composables/useCarouselInteraction'
-import { useCarouselAutoplay } from '../composables/useCarouselAutoplay'
-import { createCarouselLayout, wrapCarouselIndex } from '../utils/carouselLayout'
 import { toCssHeight } from '../utils/layout'
-import type { ItemKey, ResponsiveBreakpoint, VirtualCarouselChangeEvent, VirtualCarouselExpose } from '../types'
+import { useCarouselMotion } from '../carousel/motion'
+import { useCarouselGesture, type CarouselRelease } from '../carousel/gesture'
+import type { VirtualCarouselProps, VirtualCarouselExpose, VirtualCarouselChangeEvent, CarouselInteractionPhase } from '../types'
 
 defineOptions({ name: 'VirtualCarousel' })
-const props = withDefaults(defineProps<{
-  items: readonly T[]
-  activeIndex?: number
-  slidesPerView?: number
-  slidesToScroll?: number
-  rows?: number
-  gap?: number
-  buffer?: number
-  height?: number | string
-  itemKey?: ItemKey<T> extends infer Key ? Key : never
-  ariaLabel?: string
-  hasMore?: boolean
-  loading?: boolean
-  loadMoreThreshold?: number
-  autoplay?: boolean
-  autoplayDelay?: number
-  autoplayLoop?: boolean
-  pauseOnHover?: boolean
-  mouseDrag?: boolean
-  mouseDragMode?: 'drag' | 'snap'
-  dragThreshold?: number
-  momentum?: boolean
-  settleDuration?: number
-  nativeSnap?: boolean
-  autoWidth?: boolean
-  estimatedItemWidth?: number
-  rtl?: boolean
-  loop?: boolean
-  keepAlive?: boolean
-  maxCachedItems?: number
-  pinnedIndexes?: readonly number[]
-  responsive?: ResponsiveBreakpoint[]
-}>(), {
-  activeIndex: 0, slidesPerView: 1, slidesToScroll: 1, rows: 1, gap: 0, buffer: 1,
-  height: 'auto', itemKey: undefined, ariaLabel: 'Carousel', hasMore: false,
+const props = withDefaults(defineProps<VirtualCarouselProps<T>>(), {
+  activeIndex: 0, slidesPerView: 1, slidesToScroll: 1, rows: 1, gap: 0,
+  buffer: 1, height: 'auto', ariaLabel: 'Carousel', hasMore: false,
   loading: false, loadMoreThreshold: 2, autoplay: false, autoplayDelay: 3000,
-  autoplayLoop: true, pauseOnHover: true, mouseDrag: true, mouseDragMode: 'drag', dragThreshold: 8,
-  momentum: true, settleDuration: 250, nativeSnap: true, autoWidth: false, estimatedItemWidth: 240,
-  rtl: false, loop: false, keepAlive: false, maxCachedItems: 20,
-  pinnedIndexes: () => [], responsive: undefined,
+  autoplayLoop: true, pauseOnHover: true, mouseDrag: true, mouseDragMode: 'drag',
+  dragThreshold: 8, momentum: true, settleDuration: 250, autoWidth: false,
+  estimatedItemWidth: 240, rtl: false, loop: false, keepAlive: false,
+  maxCachedItems: 20, pinnedIndexes: () => [],
 })
 const emit = defineEmits<{
   'update:activeIndex': [index: number]
@@ -62,444 +30,451 @@ defineSlots<{
 }>()
 
 const viewport = ref<HTMLElement>()
-const track = ref<HTMLElement>()
-const measuredWidth = ref(0)
-const measuredContentHeight = ref(0)
-const measuredRowHeights = shallowRef<number[]>([])
+const width = ref(0)
 const currentIndex = ref(0)
-const hovering = ref(false)
-const mounted = ref(false)
-const focusedIndex = ref<number>()
-const physicalVisible = shallowRef<number[]>([])
-const visualRange = shallowRef<[number, number]>([0, 1])
+const phase = ref<CarouselInteractionPhase>('idle')
+const hover = ref(false)
+const focusWithin = ref(false)
+const hidden = ref(false)
+const ready = ref(false)
+const manuallyStopped = ref(false)
+const focusedKey = ref<PropertyKey>()
 const measuredWidths = shallowRef(new Map<PropertyKey, number>())
-const retainedKeys = shallowRef<PropertyKey[]>([])
+const rowHeights = shallowRef<number[]>([])
+const recentKeys = shallowRef<PropertyKey[]>([])
+const elements = new Map<PropertyKey, HTMLElement>()
+const queuedWidths = new Map<PropertyKey, number>()
 let viewportObserver: ResizeObserver | undefined
-let itemObserver: ResizeObserver | undefined
-let lastLoadMoreCount = -1
-let disposed = false
-const itemElements = new Map<number, HTMLElement>()
-const pendingWidths = new Map<PropertyKey, number>()
+let contentObserver: ResizeObserver | undefined
+let autoplayTimer: ReturnType<typeof setTimeout> | undefined
+let wheelTimer: ReturnType<typeof setTimeout> | undefined
+let lastRequestedLength = -1
+let destination = 0
+let gestureOrigin = 0
+let destroyed = false
+
 const { getItemKey } = useItemKey<T>({
-  componentName: 'VirtualCarousel', items: () => props.items,
-  itemKey: () => props.itemKey as ItemKey<T> | undefined,
+  componentName: 'VirtualCarousel', items: () => props.items, itemKey: () => props.itemKey,
 })
-const keys = computed(() => props.items.map((item, index) => getItemKey(item, index)))
-const keyIndexes = computed(() => new Map(keys.value.map((key, index) => [key, index])))
-const integer = (value: number, minimum: number, fallback: number) =>
-  Math.max(minimum, Math.floor(Number.isFinite(value) ? value : fallback))
-const responsive = computed(() => {
-  const breakpoint = [...(props.responsive ?? [])].sort((a, b) => a.breakpoint - b.breakpoint)
-    .find((entry) => measuredWidth.value > 0 && measuredWidth.value <= entry.breakpoint)
-  return {
-    slidesPerView: integer(breakpoint?.slidesPerView ?? props.slidesPerView, 1, 1),
-    slidesToScroll: integer(breakpoint?.slidesToScroll ?? props.slidesToScroll, 1, 1),
-    rows: integer(breakpoint?.rows ?? props.rows, 1, 1),
-    gap: Math.max(0, Number.isFinite(breakpoint?.gap ?? props.gap) ? (breakpoint?.gap ?? props.gap) : 0),
-  }
-})
-const buffer = computed(() => integer(props.buffer, 0, 1))
-const cacheBudget = computed(() => integer(props.maxCachedItems, 0, 20))
-const fixedWidth = computed(() => measuredWidth.value > 0 ? Math.max(1,
-  (measuredWidth.value - (responsive.value.slidesPerView - 1) * responsive.value.gap) / responsive.value.slidesPerView,
-) : 0)
-const widths = computed(() => props.items.map((_, index) => props.autoWidth
-  ? measuredWidths.value.get(keys.value[index]) ?? Math.max(1, Number.isFinite(props.estimatedItemWidth) ? props.estimatedItemWidth : 240)
-  : fixedWidth.value))
-const columnWidths = computed(() => {
-  const columns: number[] = []
-  for (let index = 0; index < widths.value.length; index += 1) {
-    const column = Math.floor(index / responsive.value.rows)
-    columns[column] = Math.max(columns[column] ?? 0, widths.value[index])
-  }
-  return columns
-})
-const columnCount = computed(() => columnWidths.value.length)
-const currentColumn = computed(() => Math.floor(currentIndex.value / responsive.value.rows))
-const layout = computed(() => createCarouselLayout(columnWidths.value, responsive.value.gap))
-const looping = computed(() => props.loop && columnCount.value > 1 && layout.value.totalWidth > measuredWidth.value)
-const maximumLeft = computed(() => Math.max(0, layout.value.totalWidth - measuredWidth.value))
-const maximumColumn = computed(() => {
-  if (looping.value) return columnCount.value - 1
-  if (!props.autoWidth) return Math.max(0, columnCount.value - responsive.value.slidesPerView)
-  if (maximumLeft.value <= 0) return 0
-  const coveringIndex = layout.value.indexAt(maximumLeft.value)
-  const next = layout.value.offsets[coveringIndex] < maximumLeft.value - 0.01 ? coveringIndex + 1 : coveringIndex
-  return Math.min(columnCount.value - 1, next)
-})
-const maximumIndex = computed(() => maximumColumn.value * responsive.value.rows)
-const trackWidth = computed(() => looping.value ? layout.value.cycleWidth * 3 : layout.value.totalWidth)
-const containerStyle = computed(() => ({ height: toCssHeight(props.height) }))
-const trackStyle = computed(() => ({
-  width: `${trackWidth.value}px`,
-  height: props.height === 'auto' ? `${Math.max(1, measuredContentHeight.value)}px` : '100%',
-}))
-const rowOffsets = computed(() => {
-  let offset = 0
-  return measuredRowHeights.value.map((height) => {
-    const top = offset
-    offset += height + responsive.value.gap
-    return top
+const keys = computed(() => {
+  const seen = new Set<PropertyKey>()
+  return props.items.map((item, index) => {
+    const key = getItemKey(item, index)
+    if (!['string', 'number', 'symbol'].includes(typeof key)) throw new Error('[VirtualCarousel] itemKey must return a property key.')
+    if (seen.has(key)) throw new Error(`[VirtualCarousel] Duplicate item key: ${String(key)}`)
+    seen.add(key)
+    return key
   })
 })
+const keyIndexes = computed(() => new Map(keys.value.map((key, index) => [key, index])))
+const config = computed(() => {
+  const entry = [...(props.responsive ?? [])]
+    .filter((item) => Number.isFinite(item.breakpoint) && item.breakpoint >= width.value)
+    .sort((a, b) => a.breakpoint - b.breakpoint)[0]
+  const rawGap = entry?.gap ?? props.gap
+  return {
+    columns: positiveInteger(entry?.slidesPerView ?? props.slidesPerView, 1),
+    step: positiveInteger(entry?.slidesToScroll ?? props.slidesToScroll, 1),
+    rows: positiveInteger(entry?.rows ?? props.rows, 1),
+    gap: Number.isFinite(rawGap) ? Math.max(0, rawGap) : 0,
+  }
+})
+const estimatedWidth = computed(() => Number.isFinite(props.estimatedItemWidth) ? Math.max(1, props.estimatedItemWidth) : 240)
+const equalWidth = computed(() => Math.max(1, (width.value - (config.value.columns - 1) * config.value.gap) / config.value.columns))
+const itemWidths = computed(() => keys.value.map((key) => props.autoWidth ? measuredWidths.value.get(key) ?? estimatedWidth.value : equalWidth.value))
+const columnWidths = computed(() => {
+  const result: number[] = []
+  for (let i = 0; i < itemWidths.value.length; i += config.value.rows) {
+    let size = 1
+    for (let row = i; row < Math.min(i + config.value.rows, itemWidths.value.length); row += 1) size = Math.max(size, itemWidths.value[row])
+    result.push(size)
+  }
+  return result
+})
+const geometry = computed(() => createCarouselGeometry(columnWidths.value, config.value.gap, width.value, props.loop))
+const budget = computed(() => positiveInteger(props.maxCachedItems, 20, 0))
+const overscan = computed(() => Math.min(geometry.value.count, positiveInteger(props.buffer, 1, 0)))
+const threshold = () => Number.isFinite(props.dragThreshold) ? Math.max(1, props.dragThreshold) : 8
+const motion = useCarouselMotion()
+const { position, running } = motion
 
-function normalizeColumn(column: number) {
-  const safe = Math.floor(Number.isFinite(column) ? column : 0)
-  return looping.value ? wrapCarouselIndex(safe, columnCount.value) : Math.max(0, Math.min(maximumColumn.value, safe))
+function clearWheel() {
+  if (wheelTimer !== undefined) clearTimeout(wheelTimer)
+  wheelTimer = undefined
 }
-function normalizeIndex(index: number) {
-  return normalizeColumn(Math.floor(index / responsive.value.rows)) * responsive.value.rows
-}
-currentIndex.value = normalizeIndex(props.activeIndex)
-function canonicalPosition(column: number) {
-  const offset = layout.value.offsets[normalizeColumn(column)] ?? 0
-  return looping.value ? layout.value.cycleWidth + offset : Math.min(maximumLeft.value, offset)
-}
-function localPosition(position: number) {
-  const cycle = layout.value.cycleWidth
-  return looping.value && cycle > 0 ? ((position % cycle) + cycle) % cycle : Math.max(0, position)
-}
-function indexAt(position: number) {
-  if (!looping.value && position >= maximumLeft.value - 1 && maximumLeft.value > 0) return maximumColumn.value
-  const local = localPosition(position)
-  if (looping.value && local > (layout.value.offsets[columnCount.value - 1] + layout.value.cycleWidth) / 2) return 0
-  return normalizeColumn(layout.value.nearestIndex(local))
-}
-function targetPosition(index: number, from: number, direction = 0) {
-  const canonical = canonicalPosition(index)
-  if (!looping.value) return canonical
-  const cycle = layout.value.cycleWidth
-  const candidates = [canonical - cycle, canonical, canonical + cycle]
-  const ordered = candidates.filter((value) => direction > 0 ? value > from + 0.5 : direction < 0 ? value < from - 0.5 : true)
-  return (ordered.length ? ordered : candidates).sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0]
-}
-function virtualColumnAt(position: number) {
-  if (!looping.value) return layout.value.indexAt(Math.max(0, position))
-  const cycle = layout.value.cycleWidth
-  const cycleIndex = Math.floor(position / cycle)
-  return cycleIndex * columnCount.value + layout.value.indexAt(position - cycleIndex * cycle)
-}
-function virtualOffset(index: number) {
-  if (!looping.value) return layout.value.offsets[index] ?? 0
-  const cycle = Math.floor(index / columnCount.value)
-  return cycle * layout.value.cycleWidth + layout.value.offsets[wrapCarouselIndex(index, columnCount.value)]
-}
-function updatePosition(position: number) {
-  if (props.items.length === 0) {
-    physicalVisible.value = []
-    visualRange.value = [0, 0]
-    return
-  }
-  if (measuredWidth.value <= 0) return
-  const first = virtualColumnAt(position)
-  const last = virtualColumnAt(position + measuredWidth.value - 0.01)
-  if (visualRange.value[0] !== first || visualRange.value[1] !== last + 1) visualRange.value = [first, last + 1]
-  const visible: number[] = []
-  for (let virtual = first; virtual <= last; virtual += 1) {
-    const column = looping.value ? wrapCarouselIndex(virtual, columnCount.value) : virtual
-    if (column < 0 || column >= columnCount.value) continue
-    const left = virtualOffset(virtual)
-    for (let index = column * responsive.value.rows; index < Math.min(props.items.length, (column + 1) * responsive.value.rows); index += 1) {
-      if (left + widths.value[index] > position + 0.01 && left < position + measuredWidth.value - 0.01 && !visible.includes(index)) visible.push(index)
-    }
-  }
-  if (visible.join(',') !== physicalVisible.value.join(',')) physicalVisible.value = visible
-}
-function isVisible(index: number) {
-  const column = Math.floor(index / responsive.value.rows)
-  if (props.autoWidth) {
-    const start = canonicalPosition(currentColumn.value)
-    let position = (layout.value.offsets[column] ?? 0) + (looping.value ? layout.value.cycleWidth : 0)
-    if (looping.value && position < start) position += layout.value.cycleWidth
-    return position + widths.value[index] > start && position < start + measuredWidth.value
-  }
-  return looping.value ? wrapCarouselIndex(column - currentColumn.value, columnCount.value) < responsive.value.slidesPerView
-    : column >= currentColumn.value && column < currentColumn.value + responsive.value.slidesPerView
-}
-function maybeEmitLoadMore() {
-  if (!props.hasMore || props.loading || lastLoadMoreCount === props.items.length) return
-  const visibleCount = props.autoWidth ? physicalVisible.value.length : responsive.value.slidesPerView * responsive.value.rows
-  const remaining = props.items.length - currentIndex.value - Math.max(1, visibleCount)
-  if (remaining <= integer(props.loadMoreThreshold, 0, 2)) {
-    lastLoadMoreCount = props.items.length
+
+function requestMore() {
+  if (!ready.value || !props.hasMore || props.loading || lastRequestedLength === props.items.length) return
+  const visibleItems = props.autoWidth ? physicalIndexes.value.size : config.value.columns * config.value.rows
+  const remaining = props.items.length - currentIndex.value - visibleItems
+  if (remaining <= positiveInteger(props.loadMoreThreshold, 2, 0)) {
+    lastRequestedLength = props.items.length
     emit('loadMore')
   }
 }
-function updateCurrentIndex(index: number) {
-  const next = normalizeIndex(index)
-  if (!props.items.length || next === currentIndex.value) return
-  currentIndex.value = next
-  emit('update:activeIndex', next)
-  emit('change', { index: next, item: props.items[next] })
-  if (next === 0) emit('reachStart')
-  if (next === maximumIndex.value) emit('reachEnd')
-  maybeEmitLoadMore()
+
+function commit(column: number) {
+  const normalized = geometry.value.normalize(column)
+  destination = normalized
+  // Rebase only after animation; logical keys remain unchanged across a wrap.
+  position.value = geometry.value.offset(normalized)
+  const index = props.items.length ? normalized * config.value.rows : 0
+  if (index !== currentIndex.value) {
+    currentIndex.value = index
+    emit('update:activeIndex', index)
+    emit('change', { index, item: props.items[index] })
+    if (index === 0) emit('reachStart')
+    if (!geometry.value.looping && normalized === geometry.value.last) emit('reachEnd')
+  }
+  phase.value = 'idle'
+  nextTick(requestMore)
 }
 
-const interaction = useCarouselInteraction({
-  viewport: () => viewport.value, track: () => track.value,
-  rtl: () => props.rtl, mouseDrag: () => props.mouseDrag,
-  mouseDragMode: () => props.mouseDragMode,
-  nativeSnap: () => props.nativeSnap && !looping.value,
-  dragThreshold: () => Math.max(1, Number.isFinite(props.dragThreshold) ? props.dragThreshold : 8),
-  momentum: () => props.momentum,
-  settleDuration: () => Math.max(0, Number.isFinite(props.settleDuration) ? props.settleDuration : 250),
-  limits: () => [0, looping.value ? Math.max(0, trackWidth.value - measuredWidth.value) : maximumLeft.value],
-  step: () => columnWidths.value[currentColumn.value] + responsive.value.gap || 1,
-  indexAt, target: targetPosition, canonical: canonicalPosition,
-  onPosition: updatePosition, onCommit: (column) => updateCurrentIndex(column * responsive.value.rows),
-})
-const { phase, dragging } = interaction
-const autoplay = useCarouselAutoplay({
-  enabled: () => mounted.value && props.autoplay,
-  paused: () => interaction.pointerActive.value || phase.value === 'pending' || phase.value === 'dragging' || phase.value === 'committing' ||
-    (looping.value && phase.value === 'settling') || (hovering.value && props.pauseOnHover),
-  delay: () => props.autoplayDelay, count: () => columnCount.value,
-  atEnd: () => !looping.value && currentIndex.value >= maximumIndex.value,
-  loop: () => looping.value || props.autoplayLoop,
-  advance: () => next(), rewind: () => scrollToIndex(0, { behavior: 'smooth' }),
+function navigate(column: number, behavior: ScrollBehavior = 'smooth', interruptGesture = true) {
+  clearWheel()
+  if (interruptGesture) gesture.reset()
+  motion.stop()
+  if (!geometry.value.count || width.value <= 0) { phase.value = 'idle'; return }
+  destination = geometry.value.looping ? column : geometry.value.normalize(column)
+  const target = geometry.value.offset(destination)
+  const distance = Math.abs(target - position.value)
+  const duration = Number.isFinite(props.settleDuration) ? Math.max(0, props.settleDuration) : 250
+  // A distant API jump should not animate through thousands of intermediate items.
+  const animate = behavior === 'smooth' && distance <= width.value * Math.max(2, overscan.value + 1)
+  phase.value = 'settling'
+  motion.moveTo(target, animate ? duration : 0, () => commit(destination))
+}
+
+function next(behavior: ScrollBehavior = 'smooth') { navigate(destination + config.value.step, behavior) }
+function previous(behavior: ScrollBehavior = 'smooth') { navigate(destination - config.value.step, behavior) }
+function scrollToIndex(index: number, options: ScrollToOptions = {}) {
+  const column = Math.floor((Number.isFinite(index) ? index : 0) / config.value.rows)
+  navigate(geometry.value.target(column, position.value), options.behavior ?? 'auto')
+}
+
+function release(result: CarouselRelease) {
+  if (!result.advance) {
+    navigate(geometry.value.nearest(gestureOrigin), 'smooth', false)
+    return
+  }
+  const size = columnWidths.value[geometry.value.normalize(geometry.value.nearest(gestureOrigin))] ?? 1
+  const activation = Math.min(80, Math.max(40, size * 0.12))
+  const projection = props.momentum && Math.abs(result.distance) >= activation
+    ? Math.max(-size * 2, Math.min(size * 2, result.velocity * Math.abs(result.velocity) / 0.012)) : 0
+  let column = geometry.value.nearest(position.value + projection)
+  const originalColumn = geometry.value.nearest(gestureOrigin)
+  if (column === originalColumn && Math.abs(result.distance) >= threshold()) column += Math.sign(result.distance)
+  navigate(column, 'smooth', false)
+}
+
+const gesture = useCarouselGesture({
+  rtl: () => props.rtl,
+  mouseDrag: () => props.mouseDrag,
+  mouseSnap: () => props.mouseDragMode === 'snap',
+  threshold,
+  start: () => {
+    clearWheel()
+    motion.stop()
+    gestureOrigin = position.value
+    phase.value = 'pending'
+  },
+  move: (distance) => {
+    phase.value = 'dragging'
+    const proposed = gestureOrigin + distance
+    position.value = geometry.value.looping ? proposed : proposed < 0 ? proposed * 0.25
+      : proposed > geometry.value.maximum ? geometry.value.maximum + (proposed - geometry.value.maximum) * 0.25 : proposed
+  },
+  release,
 })
 
-const windowRecords = computed(() => {
-  const active = dragging.value || interaction.transformed.value
-  const extra = buffer.value + (active ? responsive.value.slidesPerView + 2 : 0)
-  let first: number
-  let end: number
-  if (!props.autoWidth && !looping.value && !active) {
-    first = Math.max(0, currentColumn.value - extra)
-    end = Math.min(columnCount.value, currentColumn.value + responsive.value.slidesPerView + extra)
-  } else {
-    first = Math.max(0, visualRange.value[0] - extra)
-    end = Math.min(looping.value ? columnCount.value * 3 : columnCount.value, visualRange.value[1] + extra)
+function visibleColumns(at: number) {
+  const result: number[] = []
+  const first = geometry.value.containing(at)
+  const end = geometry.value.containing(at + width.value - 0.01)
+  for (let column = first; column <= end; column += 1) {
+    if (!geometry.value.looping && (column < 0 || column >= geometry.value.count)) continue
+    const logical = modulo(column, geometry.value.count)
+    const left = geometry.value.start(column)
+    if (left + columnWidths.value[logical] > at + 0.01 && left < at + width.value - 0.01) result.push(logical)
   }
-  const center = (visualRange.value[0] + visualRange.value[1] - 1) / 2
-  const records = new Map<number, { index: number; virtual: number; cached: boolean }>()
-  for (let virtual = first; virtual < end; virtual += 1) {
-    const column = looping.value ? wrapCarouselIndex(virtual, columnCount.value) : virtual
-    for (let index = column * responsive.value.rows; index < Math.min(props.items.length, (column + 1) * responsive.value.rows); index += 1) {
-      const old = records.get(index)
-      if (!old || Math.abs(virtual - center) < Math.abs(old.virtual - center)) records.set(index, { index, virtual, cached: false })
+  return result
+}
+const physicalIndexes = computed(() => {
+  const result = new Set<number>()
+  if (width.value <= 0) return result
+  for (const column of visibleColumns(position.value)) {
+    for (let i = column * config.value.rows; i < Math.min(props.items.length, (column + 1) * config.value.rows); i += 1) result.add(i)
+  }
+  return result
+})
+const selectedColumns = computed(() => new Set(visibleColumns(geometry.value.offset(Math.floor(currentIndex.value / config.value.rows)))))
+const baseRecords = computed(() => {
+  const result = new Map<number, { index: number; column: number; cached: boolean }>()
+  if (width.value <= 0 || !geometry.value.count) return result
+  const first = geometry.value.containing(position.value) - overscan.value
+  const last = geometry.value.containing(position.value + width.value - 0.01) + overscan.value
+  const center = position.value + width.value / 2
+  for (let column = first; column <= last; column += 1) {
+    if (!geometry.value.looping && (column < 0 || column >= geometry.value.count)) continue
+    const logical = modulo(column, geometry.value.count)
+    for (let index = logical * config.value.rows; index < Math.min(props.items.length, (logical + 1) * config.value.rows); index += 1) {
+      const old = result.get(index)
+      const distance = (virtual: number) => Math.abs(geometry.value.start(virtual) + columnWidths.value[logical] / 2 - center)
+      if (!old || distance(column) < distance(old.column)) result.set(index, { index, column, cached: false })
     }
   }
-  return [...records.values()].sort((a, b) => a.virtual - b.virtual)
+  return result
 })
-watch([physicalVisible, phase, keys], () => {
-  if (phase.value !== 'idle') return
-  const windowKeys = physicalVisible.value.filter((index) => index < props.items.length).map((index) => keys.value[index])
-  if (!props.keepAlive) { retainedKeys.value = []; return }
-  const existing = retainedKeys.value.filter((key) => keyIndexes.value.has(key) && !windowKeys.includes(key))
-  retainedKeys.value = [...existing, ...windowKeys].slice(-(cacheBudget.value + windowKeys.length))
-}, { immediate: true })
-const mountedItems = computed(() => {
-  const records = [...windowRecords.value]
-  const present = new Set(records.map((record) => record.index))
-  const extras = new Set<number>()
-  for (const index of props.pinnedIndexes.slice(0, cacheBudget.value)) {
-    if (Number.isInteger(index) && index >= 0 && index < props.items.length) extras.add(index)
+const records = computed(() => {
+  const result = new Map(baseRecords.value)
+  const retained = new Set<number>()
+  for (const index of props.pinnedIndexes) {
+    if (retained.size >= budget.value) break
+    if (Number.isInteger(index) && index >= 0 && index < props.items.length && !result.has(index)) retained.add(index)
   }
-  if (focusedIndex.value !== undefined && focusedIndex.value < props.items.length) extras.add(focusedIndex.value)
   if (props.keepAlive) {
-    for (const key of [...retainedKeys.value].reverse()) {
+    for (const key of [...recentKeys.value].reverse()) {
+      if (retained.size >= budget.value) break
       const index = keyIndexes.value.get(key)
-      if (index !== undefined && !present.has(index) && extras.size < cacheBudget.value) extras.add(index)
+      if (index !== undefined && !result.has(index)) retained.add(index)
     }
   }
-  for (const index of extras) {
-    if (present.has(index)) continue
-    const column = Math.floor(index / responsive.value.rows)
-    records.push({ index, virtual: looping.value ? columnCount.value + column : column, cached: index !== focusedIndex.value })
+  const focusIndex = focusedKey.value === undefined ? undefined : keyIndexes.value.get(focusedKey.value)
+  if (focusIndex !== undefined && !result.has(focusIndex)) retained.add(focusIndex)
+  for (const index of retained) {
+    const logical = Math.floor(index / config.value.rows)
+    result.set(index, { index, column: geometry.value.target(logical, position.value), cached: index !== focusIndex })
   }
-  return records.sort((a, b) => a.virtual - b.virtual).map((record) => ({
-    ...record, item: props.items[record.index], key: keys.value[record.index],
-  }))
+  return [...result.values()].sort((a, b) => a.column - b.column || a.index - b.index)
 })
-const beforeSize = computed(() => windowRecords.value.length ? virtualOffset(windowRecords.value[0].virtual) : 0)
-const flexLayout = computed(() => responsive.value.rows === 1 && !props.autoWidth && !looping.value && !props.keepAlive &&
-  !props.pinnedIndexes.length && (focusedIndex.value === undefined ||
-    windowRecords.value.some((record) => record.index === focusedIndex.value)))
-const afterSize = computed(() => {
-  const last = windowRecords.value[windowRecords.value.length - 1]
-  return last ? Math.max(0, trackWidth.value - virtualOffset(last.virtual) - columnWidths.value[Math.floor(last.index / responsive.value.rows)] - responsive.value.gap) : 0
+
+const autoHeight = computed(() => props.height === 'auto')
+const rowOffsets = computed(() => {
+  let top = 0
+  return rowHeights.value.map((height) => { const value = top; top += height + config.value.gap; return value })
 })
-function itemStyle(record: { index: number; virtual: number; cached: boolean }) {
-  const width = widths.value[record.index]
-  const { rows, gap } = responsive.value
-  const row = record.index % rows
+const contentHeight = computed(() => Math.max(1,
+  rowHeights.value.reduce((sum, height) => sum + height, 0) + Math.max(0, rowHeights.value.length - 1) * config.value.gap,
+))
+const rootStyle = computed(() => ({
+  height: autoHeight.value ? 'auto' : toCssHeight(typeof props.height === 'number' ? Math.max(0, props.height) : props.height),
+}))
+function itemStyle(record: { index: number; column: number; cached: boolean }) {
+  const row = record.index % config.value.rows
   return {
-    position: flexLayout.value ? 'relative' as const : 'absolute' as const,
-    [props.rtl ? 'right' : 'left']: flexLayout.value ? undefined : `${virtualOffset(record.virtual)}px`,
-    top: rows === 1 ? undefined : props.height === 'auto' ? `${rowOffsets.value[row] ?? 0}px` : `calc(${row * 100 / rows}% + ${row * gap / rows}px)`,
-    width: props.autoWidth ? 'max-content' : `${width}px`,
-    flexBasis: props.autoWidth ? 'auto' : `${width}px`,
-    marginRight: rows === 1 && !props.rtl && record.index < props.items.length - 1 ? `${gap}px` : '0px',
-    marginLeft: rows === 1 && props.rtl && record.index < props.items.length - 1 ? `${gap}px` : '0px',
-    height: props.height === 'auto' ? 'auto' : rows === 1 ? '100%' : `calc((100% - ${(rows - 1) * gap}px) / ${rows})`,
+    [props.rtl ? 'right' : 'left']: `${geometry.value.start(record.column)}px`,
+    top: autoHeight.value ? `${rowOffsets.value[row] ?? 0}px` : `calc(${row * 100 / config.value.rows}% + ${row * config.value.gap / config.value.rows}px)`,
+    width: props.autoWidth ? 'max-content' : `${equalWidth.value}px`,
+    height: autoHeight.value ? 'auto' : `calc((100% - ${(config.value.rows - 1) * config.value.gap}px) / ${config.value.rows})`,
     visibility: record.cached ? 'hidden' as const : undefined,
-    scrollSnapAlign: props.nativeSnap && !looping.value && measuredWidth.value > 0 && row === 0 ? 'start' : 'none',
   }
 }
-function applyWidths() {
-  if (!pendingWidths.size || phase.value !== 'idle') return
+
+function measureContent() {
+  if (destroyed) return
+  const heights = new Array<number>(Math.min(config.value.rows, props.items.length)).fill(0)
+  for (const [key, element] of elements) {
+    const index = keyIndexes.value.get(key)
+    if (index === undefined) continue
+    const rect = element.getBoundingClientRect()
+    if (props.autoWidth && rect.width > 0 && Math.abs((measuredWidths.value.get(key) ?? estimatedWidth.value) - rect.width) > 0.5) queuedWidths.set(key, rect.width)
+    if (autoHeight.value && baseRecords.value.has(index)) heights[index % config.value.rows] = Math.max(heights[index % config.value.rows], rect.height)
+  }
+  if (heights.length !== rowHeights.value.length || heights.some((height, i) => Math.abs(height - rowHeights.value[i]) > 0.5)) rowHeights.value = heights
+  applyMeasurements()
+}
+function applyMeasurements() {
+  if (!queuedWidths.size || phase.value !== 'idle' || destroyed) return
   const next = new Map(measuredWidths.value)
-  for (const [key, width] of pendingWidths) next.set(key, width)
-  pendingWidths.clear()
+  for (const [key, size] of queuedWidths) if (keyIndexes.value.has(key)) next.set(key, size)
+  queuedWidths.clear()
   measuredWidths.value = next
 }
-function measureItem(element: HTMLElement, index: number) {
-  if (index < 0 || index >= props.items.length) return
-  const { width } = element.getBoundingClientRect()
-  const key = keys.value[index]
-  if (props.autoWidth && width > 0 && Math.abs((measuredWidths.value.get(key) ?? 0) - width) > 0.5) pendingWidths.set(key, width)
+function setElement(value: Element | ComponentPublicInstance | null, key: PropertyKey) {
+  const old = elements.get(key)
+  if (value === old) return
+  if (old) contentObserver?.unobserve(old)
+  if (!(value instanceof HTMLElement)) { elements.delete(key); return }
+  elements.set(key, value)
+  contentObserver?.observe(value)
+  nextTick(measureContent)
 }
-function updateContentHeight() {
-  if (disposed || props.height !== 'auto') return
-  const heights = new Array<number>(Math.min(responsive.value.rows, props.items.length)).fill(0)
-  for (const record of windowRecords.value) {
-    const row = record.index % responsive.value.rows
-    heights[row] = Math.max(heights[row], itemElements.get(record.index)?.getBoundingClientRect().height ?? 0)
+
+function reconcile(index = currentIndex.value) {
+  clearWheel()
+  gesture.reset()
+  motion.stop()
+  const column = geometry.value.normalize(Math.floor(index / config.value.rows))
+  commit(column)
+  nextTick(measureContent)
+}
+watch(keys, (nextKeys, oldKeys) => {
+  const oldKey = oldKeys?.[currentIndex.value]
+  const index = oldKey === undefined ? -1 : nextKeys.indexOf(oldKey)
+  measuredWidths.value = new Map([...measuredWidths.value].filter(([key]) => keyIndexes.value.has(key)))
+  recentKeys.value = recentKeys.value.filter((key) => keyIndexes.value.has(key))
+  reconcile(index >= 0 ? index : currentIndex.value)
+})
+watch([geometry, () => props.height, () => props.rtl], () => reconcile())
+watch(() => props.activeIndex, (index) => {
+  if (index === currentIndex.value) return
+  reconcile(Number.isFinite(index) ? index : 0)
+})
+watch([phase, currentIndex, keys, () => props.keepAlive, budget], () => {
+  if (phase.value !== 'idle') return
+  if (!props.keepAlive) recentKeys.value = []
+  else {
+    const visibleKeys = [...physicalIndexes.value].map((index) => keys.value[index])
+    const old = recentKeys.value.filter((key) => keyIndexes.value.has(key) && !visibleKeys.includes(key))
+    recentKeys.value = [...old, ...visibleKeys].slice(-(budget.value + visibleKeys.length))
   }
-  if (heights.length !== measuredRowHeights.value.length || heights.some((height, row) => Math.abs(height - measuredRowHeights.value[row]) > 0.5)) measuredRowHeights.value = heights
-  const height = heights.reduce((total, rowHeight) => total + rowHeight, 0) + Math.max(0, heights.length - 1) * responsive.value.gap
-  if (Math.abs(measuredContentHeight.value - height) > 0.5) measuredContentHeight.value = height
-}
-function setItemElement(value: Element | ComponentPublicInstance | null, index: number) {
-  const old = itemElements.get(index)
-  if (old) itemObserver?.unobserve(old)
-  if (!(value instanceof HTMLElement)) { itemElements.delete(index); return }
-  itemElements.set(index, value)
-  if (props.autoWidth || props.height === 'auto') {
-    itemObserver?.observe(value)
-    measureItem(value, index)
-    nextTick(applyWidths)
-    nextTick(updateContentHeight)
-  }
-}
-function scrollToIndex(index: number, options: ScrollToOptions = {}) {
-  if (!props.items.length || measuredWidth.value <= 0) return
-  interaction.navigate(normalizeColumn(Math.floor(index / responsive.value.rows)), options.behavior ?? 'auto', 0, looping.value || !props.nativeSnap)
-}
-function next(behavior: ScrollBehavior = 'smooth') {
-  if (!props.items.length || measuredWidth.value <= 0) return
-  interaction.navigate(normalizeColumn(currentColumn.value + responsive.value.slidesToScroll), behavior, 1, looping.value || !props.nativeSnap)
-}
-function previous(behavior: ScrollBehavior = 'smooth') {
-  if (!props.items.length || measuredWidth.value <= 0) return
-  interaction.navigate(normalizeColumn(currentColumn.value - responsive.value.slidesToScroll), behavior, -1, looping.value || !props.nativeSnap)
-}
-function handleKeydown(event: KeyboardEvent) {
-  if ((event.target as Element)?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-  const forward = props.rtl ? 'ArrowLeft' : 'ArrowRight'
-  const backward = props.rtl ? 'ArrowRight' : 'ArrowLeft'
-  if (event.key === forward || event.key === 'PageDown') { event.preventDefault(); next() }
-  else if (event.key === backward || event.key === 'PageUp') { event.preventDefault(); previous() }
+  nextTick(applyMeasurements)
+}, { flush: 'post' })
+watch(() => [props.hasMore, props.loading, props.loadMoreThreshold], () => {
+  if (!props.hasMore) lastRequestedLength = -1
+  nextTick(requestMore)
+})
+
+function keydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || (event.target as Element)?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+  if (event.key === (props.rtl ? 'ArrowLeft' : 'ArrowRight') || event.key === 'PageDown') { event.preventDefault(); next() }
+  else if (event.key === (props.rtl ? 'ArrowRight' : 'ArrowLeft') || event.key === 'PageUp') { event.preventDefault(); previous() }
   else if (event.key === 'Home') { event.preventDefault(); scrollToIndex(0, { behavior: 'smooth' }) }
-  else if (event.key === 'End') { event.preventDefault(); scrollToIndex(maximumIndex.value) }
+  else if (event.key === 'End') { event.preventDefault(); scrollToIndex((geometry.value.looping ? geometry.value.count - 1 : geometry.value.last) * config.value.rows) }
 }
-function handleFocusIn(event: FocusEvent) {
-  const element = (event.target as Element)?.closest?.('[data-carousel-index]')
-  focusedIndex.value = element ? Number(element.getAttribute('data-carousel-index')) : undefined
+function wheel(event: WheelEvent) {
+  if (event.ctrlKey || (!event.shiftKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY))) return
+  const delta = event.deltaX || (event.shiftKey ? event.deltaY : 0)
+  if (!delta || !geometry.value.maximum) return
+  event.preventDefault()
+  gesture.reset()
+  motion.stop()
+  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width.value : 1
+  const proposed = position.value + delta * scale * (props.rtl ? -1 : 1)
+  position.value = geometry.value.looping ? proposed : Math.max(0, Math.min(geometry.value.maximum, proposed))
+  phase.value = 'settling'
+  clearWheel()
+  wheelTimer = setTimeout(() => { wheelTimer = undefined; navigate(geometry.value.nearest(position.value)) }, 120)
 }
-function handleFocusOut() {
+function focusIn(event: FocusEvent) {
+  focusWithin.value = true
+  const item = (event.target as Element)?.closest<HTMLElement>('[data-carousel-index]')
+  focusedKey.value = item ? keys.value[Number(item.dataset.carouselIndex)] : undefined
+  if (item) {
+    const index = Number(item.dataset.carouselIndex)
+    if (!physicalIndexes.value.has(index)) scrollToIndex(index)
+  }
+}
+function focusOut() {
   nextTick(() => {
-    if (!viewport.value?.contains(document.activeElement)) focusedIndex.value = undefined
+    if (!viewport.value?.contains(document.activeElement)) { focusWithin.value = false; focusedKey.value = undefined }
   })
 }
-function synchronize() {
-  interaction.cancel(false)
-  if (!props.items.length) {
-    if (currentIndex.value !== 0) { currentIndex.value = 0; emit('update:activeIndex', 0) }
-  } else updateCurrentIndex(normalizeIndex(currentIndex.value))
-  if (!disposed) interaction.commit(currentColumn.value)
-  nextTick(updateContentHeight)
-  nextTick(maybeEmitLoadMore)
+
+function stopTimer() { if (autoplayTimer !== undefined) clearTimeout(autoplayTimer); autoplayTimer = undefined }
+function scheduleAutoplay() {
+  stopTimer()
+  if (!ready.value || !props.autoplay || manuallyStopped.value || hidden.value || focusWithin.value || gesture.active.value || running.value || phase.value !== 'idle' ||
+    (props.pauseOnHover && hover.value) || geometry.value.maximum <= 0) return
+  const atEnd = !geometry.value.looping && destination >= geometry.value.last
+  if (atEnd && !props.autoplayLoop) return
+  const delay = Number.isFinite(props.autoplayDelay) ? Math.max(1, props.autoplayDelay) : 3000
+  autoplayTimer = setTimeout(() => {
+    autoplayTimer = undefined
+    if (atEnd) scrollToIndex(0, { behavior: 'smooth' })
+    else next()
+  }, delay)
 }
-function updateMeasuredWidth() {
-  const width = viewport.value?.clientWidth ?? 0
-  if (width <= 0 || width === measuredWidth.value) return
-  measuredWidth.value = width
-}
-watch(() => [props.items.length, measuredWidth.value, responsive.value.slidesPerView,
-  responsive.value.rows, responsive.value.gap, props.height, props.rtl, looping.value, props.autoWidth, props.nativeSnap, measuredWidths.value] as const, synchronize)
-watch(() => props.activeIndex, (index) => {
-  const next = normalizeIndex(index)
-  if (next === currentIndex.value) return
-  interaction.cancel(false)
-  currentIndex.value = next
-  interaction.commit(currentColumn.value)
-  nextTick(maybeEmitLoadMore)
-})
-watch(() => [props.hasMore, props.loading, props.loadMoreThreshold] as const, () => {
-  if (!props.hasMore) lastLoadMoreCount = -1
-  nextTick(maybeEmitLoadMore)
-})
-watch(() => keys.value, (nextKeys) => {
-  const valid = new Set(nextKeys)
-  measuredWidths.value = new Map([...measuredWidths.value].filter(([key]) => valid.has(key)))
-  retainedKeys.value = retainedKeys.value.filter((key) => valid.has(key))
-})
-watch(phase, (value) => { if (value === 'idle') nextTick(applyWidths) })
-watch(() => [props.keepAlive, props.maxCachedItems], () => {
-  const visibleKeys = physicalVisible.value.map((index) => keys.value[index])
-  retainedKeys.value = props.keepAlive
-    ? [...retainedKeys.value.filter((key) => !visibleKeys.includes(key)), ...visibleKeys].slice(-(cacheBudget.value + visibleKeys.length))
-    : []
-})
+function startAutoplay() { manuallyStopped.value = false; scheduleAutoplay() }
+function stopAutoplay() { manuallyStopped.value = true; stopTimer() }
+watch(() => props.autoplay, () => { manuallyStopped.value = false })
+watch(() => [ready.value, props.autoplay, props.autoplayDelay, props.autoplayLoop, props.pauseOnHover, hover.value, hidden.value,
+  focusWithin.value, manuallyStopped.value, gesture.active.value, running.value, phase.value, currentIndex.value, geometry.value], scheduleAutoplay, { flush: 'post' })
+function visibilityChanged() { hidden.value = document.hidden }
+
 onMounted(async () => {
-  updateMeasuredWidth()
+  visibilityChanged()
+  document.addEventListener('visibilitychange', visibilityChanged)
+  const measureViewport = () => { width.value = viewport.value?.clientWidth ?? 0 }
   if (typeof ResizeObserver !== 'undefined') {
-    viewportObserver = new ResizeObserver(updateMeasuredWidth)
+    viewportObserver = new ResizeObserver(measureViewport)
+    contentObserver = new ResizeObserver(measureContent)
     if (viewport.value) viewportObserver.observe(viewport.value)
-    itemObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) measureItem(entry.target as HTMLElement, Number((entry.target as HTMLElement).dataset.carouselIndex))
-      applyWidths()
-      updateContentHeight()
-    })
-    if (props.autoWidth || props.height === 'auto') {
-      for (const [index, element] of itemElements) { itemObserver.observe(element); measureItem(element, index) }
-    }
   }
+  measureViewport()
   await nextTick()
-  synchronize()
-  mounted.value = true
+  if (destroyed) return
+  reconcile(Number.isFinite(props.activeIndex) ? props.activeIndex : 0)
+  ready.value = true
+  for (const element of elements.values()) contentObserver?.observe(element)
+  measureContent()
+  requestMore()
 })
 onBeforeUnmount(() => {
-  disposed = true
+  destroyed = true
+  ready.value = false
+  clearWheel()
+  stopTimer()
   viewportObserver?.disconnect()
-  itemObserver?.disconnect()
+  contentObserver?.disconnect()
+  document.removeEventListener('visibilitychange', visibilityChanged)
 })
-defineExpose<VirtualCarouselExpose>({ next, previous, scrollToIndex, startAutoplay: autoplay.start, stopAutoplay: autoplay.stop })
+defineExpose<VirtualCarouselExpose>({ next, previous, scrollToIndex, startAutoplay, stopAutoplay })
 </script>
 
 <template>
-  <div ref="viewport" class="vue-virtual-carousel"
-    :class="{ 'vue-virtual-carousel--mouse-drag': mouseDrag, 'vue-virtual-carousel--dragging': dragging, 'vue-virtual-carousel--controlled': looping || !nativeSnap }"
-    :style="containerStyle" :dir="rtl ? 'rtl' : 'ltr'"
-    role="region" aria-roledescription="carousel" :aria-label="ariaLabel" tabindex="0"
-    @scroll.passive="interaction.handleScroll"
-    @pointerdown="interaction.handlePointerDown" @pointermove="interaction.handlePointerMove"
-    @pointerup="interaction.handlePointerUp" @pointercancel="interaction.handlePointerCancel"
-    @touchstart.passive="interaction.handleTouchStart" @touchmove="interaction.handleTouchMove"
-    @touchend="interaction.handleTouchEnd" @touchcancel="interaction.handleTouchCancel"
-    @lostpointercapture="interaction.handleLostPointerCapture"
-    @click.capture="interaction.handleClick" @dragstart="interaction.handleDragStart"
-    @wheel.passive="interaction.handleWheel" @keydown="handleKeydown"
-    @mouseenter="hovering = true" @mouseleave="hovering = false"
-    @focusin="handleFocusIn" @focusout="handleFocusOut"
+  <div
+    ref="viewport"
+    class="vue-virtual-carousel"
+    :class="{ 'vue-virtual-carousel--draggable': mouseDrag, 'vue-virtual-carousel--dragging': gesture.dragging.value }"
+    :style="rootStyle"
+    :dir="rtl ? 'rtl' : 'ltr'"
+    :data-phase="phase"
+    role="region"
+    aria-roledescription="carousel"
+    :aria-label="ariaLabel"
+    :aria-busy="loading"
+    tabindex="0"
+    @pointerdown="gesture.pointerDown" @lostpointercapture="gesture.lostCapture"
+    @touchstart="gesture.touchStart" @touchmove="gesture.touchMove"
+    @touchend="gesture.touchEnd" @touchcancel="gesture.touchCancel"
+    @click.capture="gesture.click" @dragstart="gesture.dragStart"
+    @keydown="keydown" @wheel="wheel"
+    @mouseenter="hover = true" @mouseleave="hover = false"
+    @focusin="focusIn" @focusout="focusOut"
   >
-    <div v-if="items.length" ref="track" class="vue-virtual-carousel__track"
-      :class="{ 'vue-virtual-carousel__track--auto-height': height === 'auto' }" :style="trackStyle" role="list">
-      <div v-if="beforeSize > 0" class="vue-virtual-carousel__spacer" :style="{ flexBasis: `${beforeSize}px`, position: flexLayout ? 'relative' : 'absolute' }" aria-hidden="true" />
-      <div v-for="record in mountedItems" :key="record.key" :ref="(element) => setItemElement(element, record.index)"
-        class="vue-virtual-carousel__item" :data-carousel-index="record.index" :style="itemStyle(record)"
-        role="listitem" aria-roledescription="slide" :aria-label="`${record.index + 1} of ${items.length}`"
+    <div v-if="items.length && width > 0" class="vue-virtual-carousel__track" role="list"
+      :style="{ height: autoHeight ? `${contentHeight}px` : '100%', transform: `translate3d(${rtl ? position : -position}px, 0, 0)` }">
+      <div v-for="record in records" :key="keys[record.index]"
+        :ref="(element) => setElement(element, keys[record.index])"
+        class="vue-virtual-carousel__item" :data-carousel-index="record.index"
+        :style="itemStyle(record)" role="listitem" aria-roledescription="slide"
+        :aria-label="`${record.index + 1} of ${items.length}`"
         :aria-current="record.index === currentIndex ? 'true' : undefined"
-        :aria-hidden="record.cached ? 'true' : undefined" :inert="record.cached ? true : undefined"
-      >
-        <slot :item="record.item" :index="record.index" :active="record.index === currentIndex"
-          :visible="isVisible(record.index)" :in-viewport="physicalVisible.includes(record.index)" />
+        :aria-hidden="record.cached ? 'true' : undefined" :inert="record.cached ? true : undefined">
+        <slot :item="items[record.index]" :index="record.index" :active="record.index === currentIndex"
+          :visible="selectedColumns.has(Math.floor(record.index / config.rows))" :in-viewport="physicalIndexes.has(record.index)" />
       </div>
-      <div v-if="afterSize > 0" class="vue-virtual-carousel__spacer" :style="{ flexBasis: `${afterSize}px`, position: flexLayout ? 'relative' : 'absolute' }" aria-hidden="true" />
     </div>
-    <div v-else class="vue-virtual-carousel__empty"><slot name="empty" /></div>
+    <div v-else-if="!items.length" class="vue-virtual-carousel__empty"><slot name="empty" /></div>
   </div>
 </template>
+
+<style scoped>
+.vue-virtual-carousel {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: clip;
+  box-sizing: border-box;
+  touch-action: pan-y pinch-zoom;
+  contain: layout paint;
+}
+.vue-virtual-carousel:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.vue-virtual-carousel--draggable { cursor: grab; }
+.vue-virtual-carousel--dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.vue-virtual-carousel__track { position: relative; width: 100%; height: 100%; will-change: transform; }
+.vue-virtual-carousel__item { position: absolute; box-sizing: border-box; min-width: 1px; display: flow-root; }
+.vue-virtual-carousel__empty { width: 100%; height: 100%; }
+</style>

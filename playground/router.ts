@@ -52,6 +52,7 @@ export const router = createRouter({
       path: '/carousel',
       name: 'carousel',
       component: () => import('./views/VirtualCarouselDemo.vue'),
+      meta: { fullWidth: true },
     },
     {
       path: '/responsive-carousel',

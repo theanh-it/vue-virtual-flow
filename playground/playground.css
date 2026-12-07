@@ -84,6 +84,10 @@ main {
   margin: 0;
 }
 
+.app-main--full-width {
+  width: 100%;
+}
+
 .full-page-demo {
   position: relative;
   width: 100%;

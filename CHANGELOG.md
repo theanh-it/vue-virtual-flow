@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **VirtualCarousel**: Replace the native-scroll engine with a single transform-based implementation using shared geometry, motion and gesture modules. Preserve virtual rendering, responsive multi-row layouts, variable sizes, keyboard/RTL/wheel navigation, looping, autoplay, incremental loading, bounded state retention, stable inferred keys and `height="fill"`.
+- **Breaking API cleanup**: Remove the `VirtualCarouselV2` component alias and its prefixed type aliases, the unused `nativeSnap` prop, legacy/V2 CSS selectors, and the unused `committing` phase. Use `VirtualCarousel`, its canonical types and selectors, and ref methods for navigation. Active state commits after motion; manual autoplay stop persists across navigation. Loop falls back to finite navigation when wrapping would require duplicate slide instances.
+- **Playground**: Consolidate carousel demos at `/#/carousel` with full-width mode, 1,000 slides, direct index navigation, responsive controls and pinning. Remove the separate versioned route and consolidate regression tests.
+
+### Fixed
+- **VirtualCarousel**: Preserve intrinsic automatic height when the carousel has borders, and cancel long drags safely when pinch zoom begins.
+- **VirtualCarousel**: Preserve an established horizontal swipe when its single-touch stream is cancelled, including swipes after Next/Previous navigation. Cancelled swipes settle without momentum; pending gestures and pinch zoom still cancel normally.
+
 ## [0.2.2] - 2026-12-06
 
 ### Fixed

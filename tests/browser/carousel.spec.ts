@@ -1,10 +1,14 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 async function openCarousel(page: Page) {
   await page.goto('/#/carousel')
   const carousel = page.getByRole('region', { name: 'Product carousel demo' })
   await expect(carousel.getByRole('listitem').first()).toBeVisible()
   return carousel
+}
+
+async function offset(carousel: Locator) {
+  return carousel.locator('.vue-virtual-carousel__track').evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41)
 }
 
 async function advanced(page: Page) {
@@ -136,7 +140,6 @@ test('small consecutive horizontal touch drags settle without scrolling the page
   if (!box) throw new Error('Carousel missing')
   const session = await page.context().newCDPSession(page)
   const initialScrollY = await page.evaluate(() => window.scrollY)
-  const track = carousel.locator('.vue-virtual-carousel__track')
   const x = box.x + box.width / 2, y = box.y + 30
   for (const expectedIndex of [2, 3]) {
     await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
@@ -145,7 +148,7 @@ test('small consecutive horizontal touch drags settle without scrolling the page
     }
     await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await expect(page.getByText(`Active ${expectedIndex}`, { exact: true })).toBeVisible()
-    await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+    await expect(carousel).toHaveAttribute('data-phase', 'idle')
   }
   expect(await page.evaluate(() => window.scrollY)).toBe(initialScrollY)
   await session.detach()
@@ -167,7 +170,7 @@ test('buttons and inputs remain interactive, while drag does not accidentally cl
   await page.mouse.move(box.x + box.width / 2 - 24, box.y + box.height / 2, { steps: 4 })
   await page.mouse.up()
   await expect(page.getByText('Selected slide 1', { exact: true })).toBeVisible()
-  await expect.poll(() => carousel.locator('.vue-virtual-carousel__track').evaluate((el) => el.getAnimations().length)).toBe(0)
+  await expect(carousel).toHaveAttribute('data-phase', 'idle')
 })
 
 test('autoplay continues for multiple steps while hovered when pauseOnHover is off', async ({ page }) => {
@@ -179,39 +182,31 @@ test('autoplay continues for multiple steps while hovered when pauseOnHover is o
   await expect.poll(async () => Number((await page.locator('.carousel-actions span').textContent())?.replace('Active ', ''))).toBeGreaterThan(3)
 })
 
-test('wheel cancels settling instead of returning to the old animation target', async ({ page }) => {
+test('wheel interrupts an in-flight navigation without returning to its old target', async ({ page }) => {
   const carousel = await openCarousel(page)
-  await page.getByRole('combobox', { name: 'Mouse drag mode', exact: true }).selectOption('drag')
-  const box = await carousel.boundingBox()
-  if (!box) throw new Error('Carousel missing')
-  const x = box.x + box.width / 2, y = box.y + box.height / 2
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x - 24, y, { steps: 4 })
-  await page.mouse.up()
-  const track = carousel.locator('.vue-virtual-carousel__track')
-  await track.evaluate((el) => {
-    const animation = el.getAnimations()[0]
-    animation.pause()
-    animation.currentTime = Number(animation.effect!.getTiming().duration) * 0.25
-  })
-  await page.mouse.wheel(120, 0)
-  await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+  await page.clock.install()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await page.clock.runFor(80)
+  await expect(carousel).toHaveAttribute('data-phase', 'settling')
+  await carousel.evaluate((el) => el.dispatchEvent(new WheelEvent('wheel', {
+    bubbles: true, cancelable: true, deltaX: -el.clientWidth,
+  })))
+  await page.clock.runFor(600)
+  await expect(carousel).toHaveAttribute('data-phase', 'idle')
+  await expect(page.getByText('Active 1', { exact: true })).toBeVisible()
+  expect(await offset(carousel)).toBe(0)
 })
 
-test('controlled snap settles wheel input and API navigation without native snap', async ({ page }) => {
+test('transform snapping settles wheel input and API navigation', async ({ page }) => {
   const carousel = await openCarousel(page)
-  await advanced(page)
-  await page.getByLabel('Native snap', { exact: true }).uncheck()
-  const track = carousel.locator('.vue-virtual-carousel__track')
   await expect(carousel).toHaveCSS('scroll-snap-type', 'none')
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('Active 2', { exact: true })).toBeVisible()
-  await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+  await expect(carousel).toHaveAttribute('data-phase', 'idle')
   await carousel.hover()
-  const beforeWheel = await carousel.evaluate((el) => el.scrollLeft)
+  const beforeWheel = await offset(carousel)
   await page.mouse.wheel(70, 0)
-  await expect.poll(() => carousel.evaluate((el) => el.scrollLeft)).not.toBe(beforeWheel)
+  await expect.poll(() => offset(carousel)).not.toBe(beforeWheel)
   await expect.poll(() => carousel.locator('[data-carousel-index="1"]').evaluate((el) => {
     const slide = el.getBoundingClientRect()
     const viewport = el.closest('.vue-virtual-carousel')!.getBoundingClientRect()
@@ -241,13 +236,12 @@ for (const rtl of [false, true]) {
     await page.getByLabel('Auto width').check()
     if (rtl) await page.getByLabel('RTL', { exact: true }).check()
     await page.getByLabel('Continuous loop').check()
-    const track = carousel.locator('.vue-virtual-carousel__track')
     await page.getByRole('button', { name: 'Previous', exact: true }).click()
     await expect(page.getByText('Active 20', { exact: true })).toBeVisible()
-    await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+    await expect(carousel).toHaveAttribute('data-phase', 'idle')
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await expect(page.getByText('Active 1', { exact: true })).toBeVisible()
-    await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+    await expect(carousel).toHaveAttribute('data-phase', 'idle')
     const first = carousel.locator('[data-carousel-index="0"]')
     await expect.poll(() => first.evaluate((el, isRtl) => {
       const slide = el.getBoundingClientRect()
@@ -269,16 +263,16 @@ test('autoWidth measures mixed slide widths and updates after a late resize', as
   await expect.poll(() => second.evaluate((el) => parseFloat((el as HTMLElement).style.left))).toBe(296)
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('Active 2', { exact: true })).toBeVisible()
-  await expect.poll(() => carousel.evaluate((el) => el.scrollLeft)).toBeCloseTo(296, 0)
+  await expect.poll(() => offset(carousel)).toBeCloseTo(-296, 0)
 })
 
-test('RTL uses negative native scroll and reverses physical arrow keys', async ({ page }) => {
+test('RTL reverses the transform direction and physical arrow keys', async ({ page }) => {
   const carousel = await openCarousel(page)
   await advanced(page)
   await page.getByLabel('RTL', { exact: true }).check()
   await carousel.press('ArrowLeft')
   await expect(page.getByText('Active 2', { exact: true })).toBeVisible()
-  await expect.poll(() => carousel.evaluate((el) => el.scrollLeft)).toBeLessThan(0)
+  await expect.poll(() => offset(carousel)).toBeGreaterThan(0)
   await carousel.press('ArrowRight')
   await expect(page.getByText('Active 1', { exact: true })).toBeVisible()
 })
@@ -287,19 +281,18 @@ test('continuous loop crosses both boundaries without duplicated item instances'
   const carousel = await openCarousel(page)
   await advanced(page)
   await page.getByLabel('Continuous loop').check()
-  const track = carousel.locator('.vue-virtual-carousel__track')
   await page.getByRole('button', { name: 'Previous', exact: true }).click()
   await expect(page.getByText('Active 20', { exact: true })).toBeVisible()
-  await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+  await expect(carousel).toHaveAttribute('data-phase', 'idle')
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('Active 1', { exact: true })).toBeVisible()
-  await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+  await expect(carousel).toHaveAttribute('data-phase', 'idle')
   const indexes = await carousel.locator('[data-carousel-index]').evaluateAll((els) => els.map((el) => el.getAttribute('data-carousel-index')))
   expect(new Set(indexes).size).toBe(indexes.length)
-  const beforeWheel = await carousel.evaluate((el) => el.scrollLeft)
+  const beforeWheel = await offset(carousel)
   await carousel.hover()
   await page.mouse.wheel(70, 0)
-  await expect.poll(() => carousel.evaluate((el) => el.scrollLeft)).not.toBe(beforeWheel)
+  await expect.poll(() => offset(carousel)).not.toBe(beforeWheel)
   await expect.poll(() => carousel.locator('[data-carousel-index="0"]').evaluate((el) => {
     const slide = el.getBoundingClientRect()
     const viewport = el.closest('.vue-virtual-carousel')!.getBoundingClientRect()
@@ -332,14 +325,13 @@ test('mouse snap changes one slide before release and suppresses the resulting c
   const box = await button.boundingBox()
   if (!box) throw new Error('Button missing')
   const x = box.x + box.width / 2, y = box.y + box.height / 2
-  const track = carousel.locator('.vue-virtual-carousel__track')
   await page.mouse.move(x, y)
   await page.mouse.down()
   await page.mouse.move(x - 2, y)
   await expect(page.getByText('Active 1', { exact: true })).toBeVisible()
   await page.mouse.move(x - 4, y)
   await expect(page.getByText('Active 2', { exact: true })).toBeVisible()
-  await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+  await expect(carousel).toHaveAttribute('data-phase', 'idle')
   await page.mouse.move(x - 100, y)
   await expect(page.getByText('Active 2', { exact: true })).toBeVisible()
   await page.mouse.up()
@@ -349,5 +341,5 @@ test('mouse snap changes one slide before release and suppresses the resulting c
   await page.mouse.move(x - 104, y)
   await expect(page.getByText('Active 3', { exact: true })).toBeVisible()
   await page.mouse.up()
-  await expect.poll(() => track.evaluate((el) => el.getAnimations().length)).toBe(0)
+  await expect(carousel).toHaveAttribute('data-phase', 'idle')
 })

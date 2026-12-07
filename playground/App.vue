@@ -25,7 +25,7 @@ const immersive = computed(() => route.meta.immersive === true)
       </nav>
     </header>
 
-    <main :class="{ 'app-main--immersive': immersive }">
+    <main :class="{ 'app-main--immersive': immersive, 'app-main--full-width': route.meta.fullWidth === true }">
       <RouterView />
     </main>
   </div>

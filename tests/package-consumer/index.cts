@@ -19,7 +19,6 @@ const carouselProps: VirtualCarouselProps<Row> = {
   rows: 2, responsive: [{ breakpoint: 1024, rows: 3 }],
   keepAlive: true, maxCachedItems: 4, pinnedIndexes: [0],
   dragThreshold: 8, momentum: false, settleDuration: 0,
-  nativeSnap: false,
 }
 const props: VirtualScrollProps<Row> = {
   items: [{ id: 1 }],

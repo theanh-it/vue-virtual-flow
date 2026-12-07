@@ -25,7 +25,7 @@ export default defineConfig({
     },
     {
       name: 'webkit-iphone',
-      testMatch: '**/carousel-touch.spec.ts',
+      testMatch: ['**/carousel-touch.spec.ts', '**/carousel-layout.spec.ts'],
       use: { ...devices['iPhone 13'] },
     },
   ],

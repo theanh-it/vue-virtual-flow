@@ -155,8 +155,6 @@ export interface VirtualCarouselProps<T> {
   dragThreshold?: number
   momentum?: boolean
   settleDuration?: number
-  /** Disable native snap for nested snap containers; the motion controller settles instead. */
-  nativeSnap?: boolean
   autoWidth?: boolean
   estimatedItemWidth?: number
   rtl?: boolean
@@ -167,10 +165,10 @@ export interface VirtualCarouselProps<T> {
   maxCachedItems?: number
   /** Slides to retain, capped by maxCachedItems. */
   pinnedIndexes?: readonly number[]
-  responsive?: ResponsiveBreakpoint[]
+  responsive?: readonly ResponsiveBreakpoint[]
 }
 
-export type CarouselInteractionPhase = 'idle' | 'pending' | 'dragging' | 'settling' | 'committing'
+export type CarouselInteractionPhase = 'idle' | 'pending' | 'dragging' | 'settling'
 
 export interface ResponsiveBreakpoint {
   /** Inclusive maximum carousel container width in pixels. The smallest matching breakpoint wins. */
